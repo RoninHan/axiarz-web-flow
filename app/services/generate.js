@@ -10,7 +10,7 @@ const BATCHES = [
   {
     name: '後端', raw: false, refHtml: false,
     system: `你是後端工程師。依 spec.json 與技術棧選型生成後端,只輸出 JSON { "files": { "路徑": "內容" } }:
-- server.js: Express(依技術棧後端選型),載入 ./db.js,依 apiContracts 實現 RESTful 路由(正確狀態碼與權限);綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
+- server.js: Express(依技術棧後端選型),載入 ./db.js,依 apiContracts 實現 RESTful 路由(正確狀態碼與權限);用 app.use(express.static('public')) 服務前端靜態檔;綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
 - db.js: better-sqlite3(依資料庫選型),依 dataModels 建表(含 constraints 與 fk)
 文件完整可運行,不要省略。`,
   },
@@ -34,6 +34,13 @@ const BATCHES = [
 - README.md: 含啟動方式(npm install && npm start)`,
   },
 ];
+
+// 將 UI 預覽的 app.js(純 mock)改造成調用後端 API 的版本
+const UI_API_SYSTEM = `你是前端工程師。依 spec.json 的 API 契約,把下面這份「UI 預覽」的 app.js 改成調用後端 API 的版本:
+- 保留原有 DOM 結構、class、交互與渲染方式(不要改 HTML/CSS)
+- 把 mock 數據 / 假資料改成 fetch 調用後端 API(依 apiContracts 的 method/path/狀態碼)
+- 綁定現有 HTML 元素的 id/class,補上表單提交、列表渲染、狀態更新等真實行為
+- 只輸出 JS 代碼,不要 markdown 包裝`;
 
 async function generateCode(dir, settings, inject) {
   inject = inject || {};
@@ -64,13 +71,26 @@ async function generateCode(dir, settings, inject) {
   const sel = (ts.options || []).find(o => o.id === ts.selected) || {};
   const stackNote = `\n\n技術棧(必須嚴格依此生成,不得替換):\n- 方案: ${sel.label || ts.selected || 'classic-mpa'}\n- 前端: ${sel.frontend || 'Vanilla JS'}\n- 後端: ${sel.backend || 'Express'}\n- 資料庫: ${sel.db || 'SQLite'}\n- 認證: ${sel.auth || '—'}\n${ts.extraRequirement ? '- 額外要求(務必滿足): ' + ts.extraRequirement : ''}`;
   const baseUser = `spec.json:\n${JSON.stringify(spec, null, 2)}${stackNote}${tweakNote}${changeNote}${fixNote}${rvNote}`;
+  // 前端基準:若已有確認的 UI 預覽(.taskflow/ui-preview/*),採用之而非從 spec 重生成
+  const uiDir = path.join(dir, '.taskflow', 'ui-preview');
+  const hasUI = ['index.html', 'style.css', 'app.js'].every(f => fs.existsSync(path.join(uiDir, f)));
   for (rounds = 1; rounds <= MAX_ROUNDS; rounds++) {
     const user = rounds === 1
       ? baseUser
       : `${baseUser}\n\n上次生成缺失以下項目,請補齊:\n${contract.map(i=>'- ' + i).join('\n')}`;
     const files = {};
+    // 前端:採用已確認的 UI 預覽(index.html/style.css 直接複製,app.js 由 LLM 接真實 API)
+    if (hasUI) {
+      files['public/index.html'] = fs.readFileSync(path.join(uiDir, 'index.html'), 'utf8');
+      files['public/style.css'] = fs.readFileSync(path.join(uiDir, 'style.css'), 'utf8');
+      emitProgress('生成前端 JS(接 API)');
+      const previewJs = fs.readFileSync(path.join(uiDir, 'app.js'), 'utf8');
+      const apiJs = await callLLM({ system: UI_API_SYSTEM, user: `${user}\n\nUI 預覽 app.js:\n${previewJs.slice(0, 10000)}` }, settings);
+      files['public/app.js'] = stripFences(apiJs);
+    }
     let frontendHtml = '';
     for (const b of BATCHES) {
+      if (hasUI && b.path && b.path.startsWith('public/')) continue;   // 前端三檔已採用預覽
       emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
       const out = await callLLM({ system: b.system, user: user2 }, settings);
