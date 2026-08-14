@@ -295,10 +295,21 @@ ipcMain.handle('test:run', async (_e, dir) => {
   } catch (e) { return { error: e.message }; }
 });
 // 審查輸入:讀取 spec + 採集代碼文件(供審查與回驗共用)
-// 依重要性排序(後端邏輯優先),避免字母序把 server.js/db.js 擠出截斷範圍
+// 依技術棧採集檔案(後端邏輯優先),避免字母序把入口/資料層擠出截斷範圍
 function reviewInput(dir) {
   const spec = project.readSpec(dir);
+  const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+  const isPy = stack.lang === 'python';
+  const extRe = isPy ? /\.(py|html|css|json|txt)$/ : /\.(js|html|css|json)$/;
   const priority = (f) => {
+    if (isPy) {
+      if (f === 'main.py' || f === 'database.py') return 0;
+      if (/\.py$/.test(f)) return 1;
+      if (/\.js$/.test(f)) return 2;
+      if (/\.(json|txt)$/.test(f)) return 3;
+      if (/\.html$/.test(f)) return 4;
+      return 5;
+    }
     if (f === 'server.js' || f === 'db.js') return 0;
     if (/\.js$/.test(f) && !f.startsWith('public')) return 1;
     if (/\.js$/.test(f)) return 2;
@@ -307,7 +318,7 @@ function reviewInput(dir) {
     return 5;
   };
   const files = project.tree(dir)
-    .filter((f) => /\.(js|html|css|json)$/.test(f) && !f.includes('ui-preview') && !f.includes('node_modules'))
+    .filter((f) => extRe.test(f) && !f.includes('ui-preview') && !f.includes('node_modules'))
     .sort((a, b) => priority(a) - priority(b) || a.localeCompare(b))
     .slice(0, 50)
     .map((f) => { try { return { path: f, content: project.readFile(dir, f).slice(0, 4000) }; } catch { return null; } })
