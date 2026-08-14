@@ -6,7 +6,7 @@
 
 ---
 
-## 一、改動總覽(17 個提交,由舊到新)
+## 一、改動總覽(21 個提交,由舊到新)
 
 | # | Commit | 內容 |
 |---|---|---|
@@ -27,6 +27,10 @@
 | 15 | `7281c1a` | **方案 A(UI 作為前端基準)**:Stage 4 前端採用確認過的 UI 預覽 |
 | 16 | `d50c96a` | **修復 UI 預覽空白**:serveUI 路徑解析回歸(URL 去前導斜線) |
 | 17 | `a53c908` | **AI Coding 工程化**:.gitignore/schema.sql/seed.js/完整 README + 契約強制 |
+| 18 | `9ae36a9` | **回顧文檔同步**:REVIEW.md 補至 17 提交 |
+| 19 | `e35cead` | **後端分層架構**:Controller/Service/Model/Routes 四層 |
+| 20 | `e0011d9` | **多技術棧**:Node/Express + Python/FastAPI 生成/契約/測試/預覽依棧動態化 |
+| 21 | `d45e754` | **審查依棧採集**:修復 FastAPI 專案審查漏掉 Python 後端的盲區 |
 
 > AI-DLC 的「複雜度分級 + 快路徑」(輕量模式)在 commit `555633e` 與 `01f0bf7` 中落地:規格確認時依 spec.json 自動判定 S/M/L,輕量需求只保留「規格確認」一個人工閘門,其餘階段自動跑通並出報告。
 
@@ -71,6 +75,8 @@
 | UI 確認(真渲染 + 微調) | 階段 3 → webview 渲染 → 點擊元素 → 改文字/字型/顏色/背景 → 套用 → 確認 | webview 正常顯示;微調即時生效並記錄 |
 | 前端基準(方案 A) | 確認 UI 後進入階段 4 生成 | 生成的 `public/index.html`/`style.css` 與預覽一致 |
 | 工程化產物 | 階段 4 完成後看專案資料夾 | 含 `.gitignore`、`seed.js`、`schema.sql`、完整 `README.md` |
+| 後端分層 | 看生成的後端 | Controller/Service/Model/Routes 四層分離 |
+| 多技術棧 | 規格選「Python 全棧」→ 生成 | 產出 `main.py`/`routers`/`models` + `requirements.txt`;`pytest` 可跑 |
 | 輕量模式 | 用「待辦事項 API」示例(單表)→ 確認規格後 | 階段 3/4/5/6 自動完成,僅規格一個閘門 |
 | 引擎自動路由 | `Cmd+,` → 引擎選「自動路由(預設)」 | 代碼走 prompt,測試/審查在有 pi 時走 pi |
 | 演示模式 | 無 key 啟動 → 啟動畫面「進入演示模式」 | 子視窗走 mock 流程 |
@@ -93,6 +99,7 @@
 3. **API 契約 request/response 為唯讀摘要**(方案 B 未做):方法/路徑/權限可編輯,但 request body 目前是唯讀顯示,完整編輯留待有需求再上。
 4. **safeStorage 降級**:無 keyring 環境(如 headless Linux)會降級為明文存儲。
 5. **prompt 引擎非逐 token 串流**:改以「粗粒度進度事件」(`tool_execution_start`)提供進度感,未做 SSE 逐字串流(pi 引擎已是逐 token 串流且會持久化)。
+6. **技術棧僅兩類實作**:Node/Express 與 Python/FastAPI;next/vue/supabase 目前回退 Express(標記規劃中)。FastAPI 前端仍為純 HTML/JS,且 pip 用全域環境(未建 venv)。
 
 ---
 

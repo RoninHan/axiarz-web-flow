@@ -253,8 +253,12 @@
 │  流水線 UI / 產物面板 / 預覽 webview / 串流日誌 │
 └─────────────────────────────────────────────┘
 
-本機依賴:Node.js(打包時可選內建 runtime)
+本機依賴:Node.js(打包時可選內建 runtime);Python 棧另需本機 Python + pip
 生成的 app:SQLite(默認,零安裝)/ Docker Postgres(可選)
+生成的 app 技術棧(當前實際支援兩類,見 §7.1):
+- Node/Express + better-sqlite3(分層:routes/controllers/services/models)
+- Python/FastAPI + SQLAlchemy(分層:routers/services/models)
+其餘候選(next/vue/supabase)標記規劃中,暫回退 Express
 存儲:用戶選擇的專案資料夾,狀態與產物在 .taskflow/(spec.json、state.json);生成代碼直接寫入資料夾根;文檔產物在 docs/(每階段一個 md + README 索引)
 導出:zip 打包 / git init(資料夾即 repo)
 分發:electron-builder(dmg / NSIS / AppImage+deb)
