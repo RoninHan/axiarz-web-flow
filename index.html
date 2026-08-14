@@ -2031,6 +2031,7 @@ if(TF) TF.onPreviewLog(s=>{
   }
 });
 let agentLive = null;
+let agentBuffer = '';
 if(TF) TF.onAgentEvent(ev=>{
   if(!ev || !ev.type) return;
   const box = el('#msgs');
@@ -2040,7 +2041,9 @@ if(TF) TF.onAgentEvent(ev=>{
       agentLive.className = 'msg ai';
       agentLive.innerHTML = '<div class="who">TaskFlow Agent</div><span class="live"></span>';
       box.appendChild(agentLive);
+      agentBuffer = '';
     }
+    agentBuffer += ev.assistantMessageEvent.delta;
     agentLive.querySelector('.live').textContent += ev.assistantMessageEvent.delta;
     box.scrollTop = box.scrollHeight;
   } else if(ev.type==='tool_execution_start'){
@@ -2050,7 +2053,9 @@ if(TF) TF.onAgentEvent(ev=>{
     box.appendChild(line);
     box.scrollTop = box.scrollHeight;
   } else if(ev.type==='agent_settled'){
+    if(agentBuffer.trim()) chatLog.push({who:'ai', text: agentBuffer.trim()});   // 串流內容持久化到對話紀錄
     agentLive = null;
+    agentBuffer = '';
   }
 });
 if(TF) TF.onOpenSettings(()=> openSettings());

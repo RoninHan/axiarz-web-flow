@@ -38,6 +38,7 @@ Electron 33.4.11 內建 Node 20.18.0
 
 ## 殘留檔案
 
-- `app/spike-pi.cjs` — SDK 內嵌 spike(在 Electron 下會崩,留作反證)
 - `app/spike-rpc.cjs` — RPC 子進程 spike(Phase 1 RPC client 的雛形)
-- `app/node_modules/@earendil-works/pi-coding-agent` — 若走 RPC 可移除(只 spawn CLI,不需此依賴)
+- `app/spike-engine.cjs` / `spike-codegen.cjs` / `spike-fix.cjs` — pi 引擎分階段自檢(dev 用)
+- `app/services/pi-rpc.js` / `engine.js` — Phase 1 正式實現(RPC client + 引擎抽象)
+- 註:SDK 內嵌 spike(`spike-pi.cjs`)與 `@earendil-works/pi-coding-agent` 依賴已移除(走 RPC 不需內嵌 SDK)

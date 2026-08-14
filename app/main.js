@@ -276,12 +276,22 @@ ipcMain.handle('test:run', async (_e, dir) => {
   } catch (e) { return { error: e.message }; }
 });
 // 審查輸入:讀取 spec + 採集代碼文件(供審查與回驗共用)
+// 依重要性排序(後端邏輯優先),避免字母序把 server.js/db.js 擠出截斷範圍
 function reviewInput(dir) {
   const spec = project.readSpec(dir);
+  const priority = (f) => {
+    if (f === 'server.js' || f === 'db.js') return 0;
+    if (/\.js$/.test(f) && !f.startsWith('public')) return 1;
+    if (/\.js$/.test(f)) return 2;
+    if (/\.json$/.test(f)) return 3;
+    if (/\.html$/.test(f)) return 4;
+    return 5;
+  };
   const files = project.tree(dir)
     .filter((f) => /\.(js|html|css|json)$/.test(f) && !f.includes('ui-preview') && !f.includes('node_modules'))
-    .slice(0, 30)
-    .map((f) => { try { return { path: f, content: project.readFile(dir, f).slice(0, 3000) }; } catch { return null; } })
+    .sort((a, b) => priority(a) - priority(b) || a.localeCompare(b))
+    .slice(0, 50)
+    .map((f) => { try { return { path: f, content: project.readFile(dir, f).slice(0, 4000) }; } catch { return null; } })
     .filter(Boolean);
   return { spec, files };
 }
@@ -300,15 +310,32 @@ ipcMain.handle('llm:review', async (_e, { dir }) => {
     return { findings };
   } catch (e) { return { error: e.message }; }
 });
+// 描述語意相似度:CJK 二元組 + ASCII 詞做 token,重疊率 ≥0.5 視為同類問題
+function sig(s) {
+  const t = String(s || '').toLowerCase();
+  const out = new Set();
+  t.replace(/[a-z0-9]{3,}/g, (w) => out.add(w));
+  const cjk = t.replace(/[^\u4e00-\u9fff]/g, '');
+  for (let i = 0; i < cjk.length - 1; i++) out.add(cjk.slice(i, i + 2));
+  return out;
+}
+function similarDesc(a, b) {
+  const A = sig(a), B = sig(b);
+  if (!A.size || !B.size) return false;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / Math.min(A.size, B.size) >= 0.5;
+}
+
 ipcMain.handle('fix:with-findings', async (_e, { dir, findings }) => {
   try {
     project.saveJson(dir, 'review-fix', { findings });
     const gen = await engine.fix(dir, 'review', findings);
     const { spec, files } = reviewInput(dir);
     const after = await engine.reviewCode(dir, files, spec);
-    // ponytail: 用 file+line 比對回驗;整包重生成後行號會漂移,可能誤判,要更準再改語意比對
+    // 回驗:整包重生成後行號會漂移,故以「同檔 + 描述語意相似」判定(不採信行號)
     const stillOpen = (findings || []).filter((f) =>
-      after.some((a) => a.file === f.file && a.line === f.line)
+      after.some((a) => a.file === f.file && similarDesc(a.desc, f.desc))
     );
     project.saveJson(dir, 'review', { findings: after, at: new Date().toISOString() });
     return { ...gen, resolved: (findings || []).length - stillOpen.length, stillOpen, findings: after };
