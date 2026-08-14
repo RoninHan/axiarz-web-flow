@@ -1,0 +1,14 @@
+# 依賴
+node_modules/
+
+# 打包產物(進 release,不入倉)
+app/dist/
+
+# 本機設定 / 環境
+.env
+*.local
+
+# OS / 編輯器
+.DS_Store
+Thumbs.db
+*.log

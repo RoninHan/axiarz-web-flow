@@ -1,0 +1,51 @@
+{
+  "name": "taskflow",
+  "version": "0.1.0",
+  "description": "AI 開發流水線 — 跨平台桌面應用(macOS / Windows / Linux)",
+  "main": "main.js",
+  "author": {
+    "name": "TaskFlow",
+    "email": "dev@taskflow.local"
+  },
+  "homepage": "https://github.com/taskflow/taskflow",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.taskflow.app",
+    "productName": "TaskFlow",
+    "files": [
+      "main.js",
+      "preload.js",
+      "webview-preload.js",
+      "services/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../index.html",
+        "to": "index.html"
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "TaskFlow <dev@taskflow.local>"
+    }
+  }
+}
