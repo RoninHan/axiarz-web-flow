@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { callLLM, extractJSON } = require('./llm');
+const { callLLM, extractJSON, emitProgress } = require('./llm');
 const project = require('./project');
 
 // 全棧代碼拆成小批次;代碼類文件用 raw 輸出(避免 JSON 轉義問題),多文件小批次用 JSON
@@ -105,6 +105,7 @@ async function generateCode(dir, settings) {
     const files = {};
     let frontendHtml = '';
     for (const b of BATCHES) {
+      emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
       const out = await callLLM({ system: b.system, user: user2, json: !b.raw }, settings);
       if (b.raw) {

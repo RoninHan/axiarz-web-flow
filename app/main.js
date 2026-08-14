@@ -5,7 +5,7 @@ const net = require('net');
 const http = require('http');
 const { spawn } = require('child_process');
 const project = require('./services/project');
-const { generateSpec, generateUI } = require('./services/llm');
+const { generateSpec, generateUI, setProgressHandler } = require('./services/llm');
 const engine = require('./services/engine');
 const { assessComplexity } = require('./services/complexity');
 const { runTests } = require('./services/tests');
@@ -40,6 +40,7 @@ app.whenReady().then(() => {
   buildMenu();
   createWindow();
   engine.setEventHandler((ev) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev); });
+  setProgressHandler((ev) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 

@@ -1997,9 +1997,11 @@ function openSettings(){
     m.innerHTML = `<div class="mbox"><h3>設定</h3>
       <p>LLM API 設定,存於本機(系統用戶目錄)。支持 OpenAI / DeepSeek / GLM / Kimi / Anthropic,切換 Provider 自動填默認值。</p>
       <div class="set-row"><label>引擎</label><select id="set-engine">
-        <option value="prompt" ${(s.engine||'prompt')==='prompt'?'selected':''}>自建 prompt(預設)</option>
-        <option value="pi" ${s.engine==='pi'?'selected':''}>pi 子進程(測試/審查閉環)</option>
+        <option value="auto" ${(s.engine||'auto')==='auto'?'selected':''}>自動路由(預設)</option>
+        <option value="prompt" ${s.engine==='prompt'?'selected':''}>自建 prompt(全部)</option>
+        <option value="pi" ${s.engine==='pi'?'selected':''}>pi 子進程(全部)</option>
       </select></div>
+      <p style="font-size:11px;color:var(--muted);margin:0 0 4px 80px">自動路由:代碼生成用自建 prompt;測試/審查/修復在偵測到 pi 時走 pi,否則退回 prompt。</p>
       <div class="set-row"><label>Provider</label><select id="set-provider">
         ${Object.keys(LLM_PRESETS).map(p=>`<option value="${p}" ${prov===p?'selected':''}>${p}</option>`).join('')}
       </select></div>

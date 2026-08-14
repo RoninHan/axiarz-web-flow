@@ -46,6 +46,11 @@ function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 
 
   let buf = '';
   let pending = null;   // { resolve, reject, text, timer }
+  let exited = false;
+
+  function rejectPending(err) {
+    if (pending) { const p = pending; pending = null; clearTimeout(p.timer); p.reject(err); }
+  }
 
   function handle(ev) {
     if (onEvent) { try { onEvent(ev); } catch {} }
@@ -71,23 +76,28 @@ function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 
     }
   });
   child.stderr.on('data', () => {});
-  child.on('error', (e) => {
-    if (pending) { const p = pending; pending = null; clearTimeout(p.timer); p.reject(e); }
-  });
+  child.on('error', (e) => { exited = true; rejectPending(e); });
+  child.on('exit', (code) => { exited = true; rejectPending(new Error('pi 進程已退出 code=' + code)); });
 
   return {
     prompt(text) {
+      if (exited) return Promise.reject(new Error('pi 進程未運行'));
       if (pending) return Promise.reject(new Error('pi 已有進行中的 prompt'));
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           if (pending) { const p = pending; pending = null; p.reject(new Error(`pi 逾時(${timeoutMs}ms)`)); }
         }, timeoutMs);
         pending = { resolve, reject, text: '', timer };
-        child.stdin.write(JSON.stringify({ type: 'prompt', message: text }) + '\n');
+        try { child.stdin.write(JSON.stringify({ type: 'prompt', message: text }) + '\n'); }
+        catch (e) { const p = pending; pending = null; clearTimeout(p.timer); p.reject(e); }
       });
     },
-    dispose() { try { child.stdin.end(); } catch {} setTimeout(() => { try { child.kill(); } catch {} }, 300); },
+    dispose() {
+      rejectPending(new Error('pi 已停止'));
+      try { child.stdin.end(); } catch {}
+      setTimeout(() => { try { child.kill(); } catch {} }, 300);
+    },
   };
 }
 
-module.exports = { startPi, ensureAgentDir };
+module.exports = { startPi, ensureAgentDir, PI_BIN };

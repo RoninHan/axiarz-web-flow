@@ -1,5 +1,10 @@
 const { readSettings } = require('./settings');
 
+// 進度事件鈎子:由 main.js 注入,發送粗粒度進度(agent:event → 聊天面板)
+let progressHandler = null;
+function setProgressHandler(fn) { progressHandler = fn; }
+function emitProgress(toolName) { if (progressHandler) { try { progressHandler({ type: 'tool_execution_start', toolName }); } catch {} } }
+
 // 供應商預設(均為 OpenAI 兼容格式,除 anthropic)
 const PRESETS = {
   openai:    { baseUrl: 'https://api.openai.com/v1',            model: 'gpt-4o' },
@@ -76,6 +81,7 @@ const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec
 資料庫默認 SQLite(零安裝)。生成 app 用 Express + better-sqlite3 + 純 HTML/JS 前端(無構建步驟)。`;
 
 async function generateSpec(requirement, settings) {
+  emitProgress('分析需求');
   const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}`, json: true }, settings);
   const spec = extractJSON(text);
   spec.meta = { name: '', version: '1', createdAt: new Date().toISOString() };
@@ -121,6 +127,7 @@ function stripFences(text) {
   return String(text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
 }
 async function generateUI(spec, tweaks, settings) {
+  emitProgress('生成 UI 預覽');
   const tweakNote = (tweaks && tweaks.length)
     ? `\n\nUI 微調要求(務必套用):\n${tweaks.map(t=>`- 元素 ${t.sel} 的文字改為 \"${t.new}\"`).join('\n')}`
     : '';
@@ -144,12 +151,14 @@ const TEST_SYSTEM = `你是測試工程師。為 Express + SQLite 應用寫 API 
 - 斷言用 assert
 只輸出 JSON: { "files": { "api.test.js": "內容" } }`;
 async function generateTests(spec, settings) {
+  emitProgress('生成測試');
   const text = await callLLM({ system: TEST_SYSTEM, user: `spec.json:\n${JSON.stringify(spec, null, 2)}`, json: true }, settings);
   return extractJSON(text);
 }
 
 const REVIEW_SYSTEM = `你是資深全棧代碼審查員。審查項目代碼與 spec,輸出 JSON: { "findings": [ { "severity":"high|mid|low", "file":"相對路徑", "line":"行號或片段", "desc":"問題與建議(中文)" } ] },最多 8 條,高→低排序,只輸出 JSON。`;
 async function reviewCode({ files, spec }, settings) {
+  emitProgress('審查代碼');
   const body = files.map((f) => `--- ${f.path} ---\n${f.content}`).join('\n\n').slice(0, 40000);
   const text = await callLLM({
     system: REVIEW_SYSTEM,
@@ -160,4 +169,4 @@ async function reviewCode({ files, spec }, settings) {
   return Array.isArray(r.findings) ? r.findings : [];
 }
 
-module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS };
+module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress };

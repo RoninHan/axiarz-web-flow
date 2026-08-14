@@ -1,14 +1,35 @@
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { generateCode: promptCode, contractCheck } = require('./generate');
 const { generateTests: promptTests, reviewCode: promptReview } = require('./llm');
-const { startPi, ensureAgentDir } = require('./pi-rpc');
+const { startPi, ensureAgentDir, PI_BIN } = require('./pi-rpc');
 const { readSettings } = require('./settings');
 const project = require('./project');
 
 // 引擎抽象層:自建 prompt(promptEngine)vs pi RPC 子進程(piEngine)
-// settings.json 加 engine: 'prompt' | 'pi'(預設 prompt)
-function engineName() { return String((readSettings() || {}).engine || 'prompt').toLowerCase(); }
+// settings.engine: 'auto'(預設,依任務路由)| 'prompt' | 'pi'
+function engineName() { return String((readSettings() || {}).engine || 'auto').toLowerCase(); }
+
+// pi CLI 是否可用(一次偵測,快取;pi 為獨立進程,與 Electron 內建 Node 版本無關)
+let piAvailableCache = null;
+function piAvailable() {
+  if (piAvailableCache !== null) return piAvailableCache;
+  try {
+    const r = spawnSync(PI_BIN, ['--version'], { timeout: 3000, stdio: 'ignore' });
+    piAvailableCache = r.status === 0;
+  } catch { piAvailableCache = false; }
+  return piAvailableCache;
+}
+
+// 依任務路由:代碼生成用 prompt(便宜快);測試/審查/修復需真 agent 循環,auto 時走 pi(可用才用)
+function usePiFor(task) {
+  const e = engineName();
+  if (e === 'pi') return true;
+  if (e === 'prompt') return false;
+  if (task === 'code') return false;
+  return piAvailable();
+}
 
 let eventHandler = null;
 function setEventHandler(fn) { eventHandler = fn; }
@@ -44,16 +65,26 @@ spec.json:
 ${JSON.stringify(spec, null, 2)}`;
 
 async function generateCode(dir) {
-  if (engineName() !== 'pi') return promptCode(dir);
+  if (!usePiFor('code')) return promptCode(dir);
   const spec = project.readSpec(dir);
   if (!spec) throw new Error('缺少 .taskflow/spec.json — 請先完成規格確認');
-  const pi = spawnPi(dir);
-  try { await pi.prompt(CODE_PROMPT(spec)); } finally { pi.dispose(); }
-  return { written: project.tree(dir), contract: contractCheck(dir, spec), rounds: 1 };
+  const MAX_ROUNDS = 3;
+  let contract = [];
+  let rounds = 0;
+  for (rounds = 1; rounds <= MAX_ROUNDS; rounds++) {
+    const prompt = rounds === 1
+      ? CODE_PROMPT(spec)
+      : CODE_PROMPT(spec) + `\n\n上次生成缺失以下項目,請在現有代碼上補齊(不要重寫全部):\n${contract.map(i => '- ' + i).join('\n')}`;
+    const pi = spawnPi(dir);
+    try { await pi.prompt(prompt); } finally { pi.dispose(); }
+    contract = contractCheck(dir, spec);
+    if (!contract.length) break;
+  }
+  return { written: project.tree(dir), contract, rounds };
 }
 
 async function generateTests(dir, spec) {
-  if (engineName() !== 'pi') return promptTests(spec);
+  if (!usePiFor('test')) return promptTests(spec);
   const pi = spawnPi(dir);
   try { await pi.prompt(TEST_PROMPT(spec)); } finally { pi.dispose(); }
   const fp = path.join(dir, 'tests', 'api.test.js');
@@ -61,7 +92,7 @@ async function generateTests(dir, spec) {
 }
 
 async function reviewCode(dir, files, spec) {
-  if (engineName() !== 'pi') return promptReview({ files, spec });
+  if (!usePiFor('review')) return promptReview({ files, spec });
   const body = files.map((f) => `--- ${f.path} ---\n${f.content}`).join('\n\n').slice(0, 40000);
   const pi = spawnPi(dir);
   let text = '';
@@ -92,7 +123,7 @@ const FIX_REVIEW_PROMPT = (findings) => `修復下列代碼審查問題,修完�
 ${(findings || []).map((f) => `- [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.desc}`).join('\n')}`;
 
 async function fix(dir, kind, payload) {
-  if (engineName() !== 'pi') return promptCode(dir);   // prompt 引擎沿用 generateCode 的 note 注入
+  if (!usePiFor('fix')) return promptCode(dir);   // prompt 引擎沿用 generateCode 的 note 注入
   const pi = spawnPi(dir);
   try { await pi.prompt(kind === 'test' ? FIX_TEST_PROMPT(payload) : FIX_REVIEW_PROMPT(payload)); } finally { pi.dispose(); }
   return { written: project.tree(dir), contract: [], rounds: 1 };

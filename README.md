@@ -69,10 +69,10 @@ npm run dist         # 產出 dist/ 下 dmg / NSIS exe / AppImage+deb
 5. 「預覽」→ 本機自動 `npm install` + 啟動,跳出預覽視窗
 6. 每階段確認後,`docs/` 自動生成對應 md 文檔(可交付客戶)
 
-## 引擎切換(自建 prompt / pi)
+## 引擎切換(自動路由 / 自建 prompt / pi)
 
-- `Cmd+,` →「引擎」下拉:預設「自建 prompt」;切「pi 子進程」後,階段 4/5/6 與修復閉環由 pi agent 驅動(讀寫檔、跑測試、自修復)。
-- **pi 引擎前置**:需本機安裝 `pi` CLI 且系統 Node ≥ 22.19(`npm i -g @earendil-works/pi-coding-agent`);打包分發可設 `TASKFLOW_PI_BIN` 指向內建 pi。
+- `Cmd+,` →「引擎」下拉:預設「自動路由」——代碼生成用自建 prompt(便宜快);測試/審查/修復在偵測到本機 `pi` 時自動走 pi(真 agent 循環),否則退回 prompt。也可手動選「自建 prompt(全部)」或「pi 子進程(全部)」。
+- **pi 引擎前置**:需本機安裝 `pi` CLI(`npm i -g @earendil-works/pi-coding-agent`);打包分發可設 `TASKFLOW_PI_BIN` 指向內建 pi。
 
 ## 輕量模式(複雜度分級)
 
