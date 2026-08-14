@@ -28,3 +28,11 @@ test('前綴相似目錄不誤判(/a/b vs /a/bc)', () => {
 test('空 rel 返回 base 本身', () => {
   assert.equal(resolveIn(BASE, ''), path.resolve(BASE));
 });
+
+test('URL 路徑需去前導斜線再解析(serveUI 回歸用例)', () => {
+  // 帶前導斜線會被 path.resolve 視為絕對路徑 → 拋錯(這是 serveUI 曾踩的坑)
+  assert.throws(() => resolveIn(BASE, '/index.html'), /非法路徑/);
+  // 去前導斜線後即可正確解析
+  const rel = '/index.html'.replace(/^\/+/, '');
+  assert.equal(resolveIn(BASE, rel), path.resolve(BASE, 'index.html'));
+});

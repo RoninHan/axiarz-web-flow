@@ -118,8 +118,9 @@ function serveUI(dir) {
     const srv = http.createServer((req, res2) => {
       let p = decodeURIComponent((req.url || '/').split('?')[0]);
       if (p === '/') p = '/index.html';
+      const rel = p.replace(/^\/+/, '');   // URL 路徑去前導斜線(否則 resolveIn 視為絕對路徑 → 403)
       let fp;
-      try { fp = project.resolveIn(root, p); } catch { res2.writeHead(403); res2.end(); return; }
+      try { fp = project.resolveIn(root, rel); } catch { res2.writeHead(403); res2.end(); return; }
       fs.readFile(fp, (e, d) => {
         if (e) { res2.writeHead(404); res2.end('not found'); return; }
         res2.writeHead(200, { 'Content-Type': (MIME[path.extname(fp)] || 'application/octet-stream') + '; charset=utf-8' });
