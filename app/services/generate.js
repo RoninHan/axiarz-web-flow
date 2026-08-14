@@ -6,12 +6,35 @@ const { contractCheck } = require('./contract');
 const project = require('./project');
 
 // 全棧代碼拆成小批次;代碼類文件用 raw 輸出(避免 JSON 轉義問題),多文件小批次用 JSON
+// 後端分層命名約定(各批次共用,確保跨檔 import 一致;table 名如 users/tasks 用原樣複數)
+const LAYER_CONV = `後端分層命名約定(嚴格遵守,以 dataModels 的 table 名原樣使用,如 users/tasks):
+- models/<table>.model.js: Model 層,匯出物件(如 { findAll, findById, create, update, remove }),require('../db.js') 做 CRUD
+- services/<table>.service.js: Service 層,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯與參數驗證
+- controllers/<table>.controller.js: Controller 層,匯出物件,require('../services/<table>.service.js'),處理 req/res
+- routes/index.js: 用 express.Router(),依 apiContracts 以「完整路徑」(與 path 一致,如 /api/v1/projects)定義 router.METHOD 並調 controller,匯出 router`;
 const BATCHES = [
   {
-    name: '後端', raw: false, refHtml: false,
-    system: `你是後端工程師。依 spec.json 與技術棧選型生成後端,只輸出 JSON { "files": { "路徑": "內容" } }:
-- server.js: Express(依技術棧後端選型),載入 ./db.js,依 apiContracts 實現 RESTful 路由(正確狀態碼與權限);用 app.use(express.static('public')) 服務前端靜態檔;綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
-- db.js: better-sqlite3(依資料庫選型),依 dataModels 建表(含 constraints 與 fk)
+    name: '後端骨架', raw: false, refHtml: false,
+    system: `你是後端工程師。${LAYER_CONV}
+生成後端骨架,只輸出 JSON { "files": { "路徑": "內容" } }:
+- server.js: Express 入口;app.use(express.json())、app.use(express.static('public'))、app.use(require('./routes')) 掛載路由;綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
+- db.js: better-sqlite3 連接與建表(依 dataModels,含 constraints 與 fk),匯出 db 物件
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Model+Service 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${LAYER_CONV}
+生成 Model 與 Service 兩層,只輸出 JSON { "files": { "路徑": "內容" } }:
+- models/<table>.model.js: 每張 dataModels 表一個檔,匯出 { findAll, findById, create, update, remove },用 require('../db.js') 做 CRUD
+- services/<table>.service.js: 每表一個檔,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯、參數驗證、權限判斷(依 apiContracts 的 auth)
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Controller+Route 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${LAYER_CONV}
+生成 Controller 與路由,只輸出 JSON { "files": { "路徑": "內容" } }:
+- controllers/<table>.controller.js: 每表一個檔,匯出物件,require('../services/<table>.service.js'),處理 req/res,回傳正確狀態碼(200/201/204/401/403/404)
+- routes/index.js: 用 express.Router(),依 apiContracts 逐端點以「完整路徑」定義 router.METHOD(如 router.get('/api/v1/projects', projectsController.list)),調對應 controller,匯出 router
 文件完整可運行,不要省略。`,
   },
   {

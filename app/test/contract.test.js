@@ -95,6 +95,22 @@ test('方法不匹配被偵測(路徑在但方法錯)', () => {
   assert.ok(contractCheck(dir, s).includes('缺 API DELETE /api/v1/projects'));
 });
 
+test('分層後端(routes/controllers/models 目錄)被契約檢查識別', () => {
+  const dir = makeDir();
+  writeFiles(dir, {
+    'server.js': 'app.use(require("./routes")); app.use(express.static("public"));',
+    'db.js': 'CREATE TABLE users; CREATE TABLE tasks;',
+    'routes/index.js': 'router.get("/api/v1/projects", projectsController.list); router.post("/api/v1/projects/:projectId/tasks", tasksController.create);',
+    'controllers/projects.controller.js': 'exports.list=(req,res)=>res.status(200).json({});',
+    'public/index.html': '<html></html>',
+    'public/style.css': 'body{}',
+    'package.json': '{}',
+    '.gitignore': 'node_modules/',
+    'README.md': '# x',
+  });
+  assert.deepEqual(contractCheck(dir, spec), []);
+});
+
 test('契約聲明語意狀態碼但代碼缺失 → 偵測', () => {
   const dir = makeDir();
   writeFiles(dir, {
