@@ -24,6 +24,7 @@
 ```
 ├── PRD.md            # 產品需求文檔(v0.2,桌面版)
 ├── CHANGELOG.md      # 應用版本變更記錄(版本源:app/package.json)
+├── REVIEW.md         # 改造回顧與驗收清單
 ├── SPIKE-pi-p0.md    # pi 集成技術決策(為何採 RPC 子進程)
 ├── index.html        # 交互原型 = Electron renderer(雙模式:瀏覽器 mock / 桌面真實鏈路)
 └── app/              # Electron 桌面應用
