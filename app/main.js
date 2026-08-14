@@ -9,6 +9,7 @@ const { generateSpec, generateUI, setProgressHandler, getUsage, resetUsage } = r
 const engine = require('./services/engine');
 const { assessComplexity } = require('./services/complexity');
 const { resolveStack } = require('./services/stacks');
+const { staticCheck } = require('./services/static-check');
 const { runTests } = require('./services/tests');
 const { readSettings, writeSettings } = require('./services/settings');
 
@@ -335,9 +336,13 @@ ipcMain.handle('fix:with-output', async (_e, { dir, output }) => {
 ipcMain.handle('llm:review', async (_e, { dir }) => {
   try {
     const { spec, files } = reviewInput(dir);
+    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
     const findings = await engine.reviewCode(dir, files, spec);
-    project.saveJson(dir, 'review', { findings, at: new Date().toISOString() });
-    return { findings };
+    const st = staticCheck(dir, stack);   // 靜態檢查(語法)
+    const staticFindings = st.errors.map(e => ({ severity: 'high', file: e.file, line: '', desc: '靜態檢查(語法): ' + e.message }));
+    const merged = [...staticFindings, ...findings];
+    project.saveJson(dir, 'review', { findings: merged, static: st, at: new Date().toISOString() });
+    return { findings: merged, static: st };
   } catch (e) { return { error: e.message }; }
 });
 // 描述語意相似度:CJK 二元組 + ASCII 詞做 token,重疊率 ≥0.5 視為同類問題

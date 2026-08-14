@@ -163,12 +163,14 @@ const TEST_SYSTEM = `你是測試工程師。為 Express + SQLite 應用寫 API 
 - 用 Node 內建 node:test 與全域 fetch,零額外依賴
 - 測試文件 api.test.js:before 用 child_process spawn 啟動 server.js(env PORT=3199,cwd 為專案根),等待輸出 'listening on';after 結束時 kill
 - 依 spec.apiContracts 逐端點測:正確狀態碼、關鍵響應欄位、權限(401/403/404)
+- 額外測:GET / 應返回 200 且含 HTML(驗證前端靜態檔被正確服務)
 - 斷言用 assert
 只輸出 JSON: { "files": { "api.test.js": "內容" } }`;
 const FASTAPI_TEST_SYSTEM = `你是測試工程師。為 FastAPI + SQLite 應用寫 API 集成測試:
 - 用 pytest + fastapi TestClient,零額外依賴
 - 測試文件 test_api.py:from main import app;用 TestClient(app) 呼叫各端點
 - 依 spec.apiContracts 逐端點測:正確狀態碼、關鍵響應欄位、權限(401/403/404)
+- 額外測:GET / 應返回 200 且含 HTML(驗證前端靜態檔被正確服務)
 - 斷言用 assert
 只輸出 JSON: { "files": { "test_api.py": "內容" } }`;
 async function generateTests(spec, settings) {
