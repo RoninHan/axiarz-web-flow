@@ -124,7 +124,11 @@ const FIX_REVIEW_PROMPT = (findings) => `修復下列代碼審查問題,修完�
 ${(findings || []).map((f) => `- [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.desc}`).join('\n')}`;
 
 async function fix(dir, kind, payload) {
-  if (!usePiFor('fix')) return promptCode(dir);   // prompt 引擎沿用 generateCode 的 note 注入
+  if (!usePiFor('fix')) {
+    // prompt 引擎:顯式注入修復上下文(不再依賴呼叫方預先 saveJson)
+    const inject = kind === 'test' ? { testOutput: payload } : { reviewFindings: payload };
+    return promptCode(dir, undefined, inject);
+  }
   const pi = spawnPi(dir);
   try { await pi.prompt(kind === 'test' ? FIX_TEST_PROMPT(payload) : FIX_REVIEW_PROMPT(payload)); } finally { pi.dispose(); }
   return { written: project.tree(dir), contract: [], rounds: 1 };

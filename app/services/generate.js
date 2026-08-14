@@ -35,7 +35,8 @@ const BATCHES = [
   },
 ];
 
-async function generateCode(dir, settings) {
+async function generateCode(dir, settings, inject) {
+  inject = inject || {};
   const spec = project.readSpec(dir);
   if (!spec) throw new Error('缺少 .taskflow/spec.json — 請先完成規格確認');
   let contract = [];
@@ -52,11 +53,12 @@ async function generateCode(dir, settings) {
   const changeNote = changes.length
     ? `\n\n修改要求(務必套用):\n${changes.map(c=>'- ' + c).join('\n')}`
     : '';
-  const fixOut = project.readJson(dir, 'test-fix');
+  // 修復上下文:優先取顯式 inject(解耦),否則回退讀已落盤的 JSON 記錄
+  const fixOut = (inject.testOutput !== undefined) ? { output: inject.testOutput } : project.readJson(dir, 'test-fix');
   const fixNote = fixOut && fixOut.output
     ? `\n\n上次測試失敗輸出(請修復後重新生成,確保測試通過):\n${String(fixOut.output).slice(0, 3000)}`
     : '';
-  const rvFindings = project.readJson(dir, 'review-fix');
+  const rvFindings = (inject.reviewFindings !== undefined) ? { findings: inject.reviewFindings } : project.readJson(dir, 'review-fix');
   const rvNote = rvFindings && Array.isArray(rvFindings.findings) && rvFindings.findings.length
     ? `\n\n審查待修問題(請一併修復):\n${rvFindings.findings.map(f=>`- [${f.severity}] ${f.file}${f.line?':'+f.line:''} ${f.desc}`).join('\n')}`
     : '';
@@ -73,7 +75,7 @@ async function generateCode(dir, settings) {
     for (const b of BATCHES) {
       emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
-      const out = await callLLM({ system: b.system, user: user2, json: !b.raw }, settings);
+      const out = await callLLM({ system: b.system, user: user2 }, settings);
       if (b.raw) {
         files[b.path] = stripFences(out);
         if (b.path === 'public/index.html') frontendHtml = files[b.path];

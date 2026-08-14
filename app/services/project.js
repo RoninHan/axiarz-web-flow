@@ -102,7 +102,8 @@ function writeDocs(dir, name, md) {
   fs.writeFileSync(path.join(dir, 'docs', name), md);
 }
 
-// 遞迴列出專案檔案(排除 node_modules/.taskflow/.git)
+// 遞迴列出專案檔案(排除 node_modules/.taskflow/.git;含 docs,供文件樹 UI 用)
+// 與 contract.js 的 walk() 不同:walk 額外排除 docs,避免契約檢查把文檔表名誤判為代碼
 function tree(dir) {
   const out = [];
   const walk = (d, base) => {

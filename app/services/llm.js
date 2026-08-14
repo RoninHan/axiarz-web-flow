@@ -27,7 +27,7 @@ const PRESETS = {
 };
 
 // 通用 LLM 調用(openai 兼容系 / anthropic),零 SDK 依賴
-async function callLLM({ system, user, json }, settings) {
+async function callLLM({ system, user }, settings) {
   const s = settings || readSettings();
   const provider = (s.provider || 'openai').toLowerCase();
   const preset = PRESETS[provider] || PRESETS.openai;
@@ -90,7 +90,7 @@ const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec
 
 async function generateSpec(requirement, settings) {
   emitProgress('分析需求');
-  const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}`, json: true }, settings);
+  const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}` }, settings);
   const spec = extractJSON(text);
   spec.meta = { name: '', version: '1', createdAt: new Date().toISOString() };
   return spec;
@@ -139,7 +139,7 @@ async function generateUI(spec, tweaks, settings) {
   const user = `spec.json:\n${JSON.stringify(spec, null, 2)}${tweakNote}`;
   // 1) 規劃頁面清單
   let pages = [];
-  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user, json: true }, settings)).pages || []; } catch {}
+  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user }, settings)).pages || []; } catch {}
   const pageNote = pages.length ? `\n\n頁面清單:${pages.join('、')}` : '';
   // 2) 逐文件生成(每文件 ≤8K token,避免截斷)
   const html = stripFences(await callLLM({ system: UI_HTML_SYSTEM, user: user + pageNote }, settings));
@@ -157,7 +157,7 @@ const TEST_SYSTEM = `你是測試工程師。為 Express + SQLite 應用寫 API 
 只輸出 JSON: { "files": { "api.test.js": "內容" } }`;
 async function generateTests(spec, settings) {
   emitProgress('生成測試');
-  const text = await callLLM({ system: TEST_SYSTEM, user: `spec.json:\n${JSON.stringify(spec, null, 2)}`, json: true }, settings);
+  const text = await callLLM({ system: TEST_SYSTEM, user: `spec.json:\n${JSON.stringify(spec, null, 2)}` }, settings);
   return extractJSON(text);
 }
 
@@ -168,7 +168,6 @@ async function reviewCode({ files, spec }, settings) {
   const text = await callLLM({
     system: REVIEW_SYSTEM,
     user: `spec:\n${JSON.stringify(spec, null, 2).slice(0, 8000)}\n\n代碼:\n${body}`,
-    json: true,
   }, settings);
   const r = extractJSON(text);
   return Array.isArray(r.findings) ? r.findings : [];

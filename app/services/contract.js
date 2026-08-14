@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 // 遞迴列出檔案(排除 node_modules/.taskflow/.git/docs)
+// 注意:docs/ 必須排除——docs/*.md 會記載數據模型表名,納入掃描會讓契約檢查的「表名子字串」誤判為已實現
 function walk(dir, base, out) {
   for (const name of fs.readdirSync(dir)) {
     const fp = path.join(dir, name);
