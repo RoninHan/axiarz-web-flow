@@ -12,6 +12,7 @@
 - 契約檢查(`contract.js`):method+path 正則匹配 + 語意狀態碼(201/204/401/403/404)驗證
 - 單元測試框架(`node --test`,零依賴):`npm test`(22 例)
 - CI:三平台(win/mac/linux)測試 + 打包矩陣
+- 示例需求(待辦事項 API / 內部工單)+ 無 key 演示模式(子視窗 mock 流程)+ token 成本計量
 
 ### 安全
 - API key 以 `safeStorage` 加密落盤(不可用時降級明文)

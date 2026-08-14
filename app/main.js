@@ -5,7 +5,7 @@ const net = require('net');
 const http = require('http');
 const { spawn } = require('child_process');
 const project = require('./services/project');
-const { generateSpec, generateUI, setProgressHandler } = require('./services/llm');
+const { generateSpec, generateUI, setProgressHandler, getUsage, resetUsage } = require('./services/llm');
 const engine = require('./services/engine');
 const { assessComplexity } = require('./services/complexity');
 const { runTests } = require('./services/tests');
@@ -309,3 +309,18 @@ ipcMain.handle('fix:with-findings', async (_e, { dir, findings }) => {
 // 設定(API key 等)
 ipcMain.handle('settings:get', () => readSettings());
 ipcMain.handle('settings:set', (_e, s) => writeSettings(s));
+
+// token 用量(成本計量)
+ipcMain.handle('usage:get', () => getUsage());
+ipcMain.handle('usage:reset', () => resetUsage());
+
+// 演示模式:開無 preload 的子視窗(window.taskflow 為空 → 走 mock 流程,無需 API key)
+ipcMain.handle('demo:open', () => {
+  const d = new BrowserWindow({
+    width: 1280, height: 820, title: 'TaskFlow 演示(無需 API key)',
+    backgroundColor: '#F7F8FA',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true },
+  });
+  d.loadFile(path.join(__dirname, '..', 'index.html'));
+  d.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+});

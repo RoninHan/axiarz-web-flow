@@ -5,6 +5,16 @@ let progressHandler = null;
 function setProgressHandler(fn) { progressHandler = fn; }
 function emitProgress(toolName) { if (progressHandler) { try { progressHandler({ type: 'tool_execution_start', toolName }); } catch {} } }
 
+// token 用量累計(成本計量)
+let usage = { promptTokens: 0, completionTokens: 0, calls: 0 };
+function addUsage(promptTokens, completionTokens) {
+  usage.promptTokens += promptTokens || 0;
+  usage.completionTokens += completionTokens || 0;
+  usage.calls += 1;
+}
+function getUsage() { return Object.assign({}, usage); }
+function resetUsage() { usage = { promptTokens: 0, completionTokens: 0, calls: 0 }; }
+
 const { extractJSON } = require('./jsonutil');
 
 // 供應商預設(均為 OpenAI 兼容格式,除 anthropic)
@@ -40,6 +50,7 @@ async function callLLM({ system, user, json }, settings) {
     });
     if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
     const data = await r.json();
+    if (data.usage) addUsage(data.usage.input_tokens, data.usage.output_tokens);
     return data.content.map((c) => c.text || '').join('');
   }
 
@@ -61,6 +72,7 @@ async function callLLM({ system, user, json }, settings) {
     });
     if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
     const data = await r.json();
+    if (data.usage) addUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
     return data.choices[0].message.content || '';
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('生成逾時(120s)— 建議改用非推理模型(如 deepseek-chat / glm-4-flash)');
@@ -165,4 +177,4 @@ async function reviewCode({ files, spec }, settings) {
   return Array.isArray(r.findings) ? r.findings : [];
 }
 
-module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress };
+module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, getUsage, resetUsage };

@@ -62,9 +62,9 @@ npm run dist         # 產出 dist/ 下 dmg / NSIS exe / AppImage+deb
 
 ## 使用
 
-1. 啟動 → 選擇專案資料夾(原生對話框)
+1. 啟動 → 選擇專案資料夾(原生對話框);未設定 API key 時可直接「進入演示模式」(子視窗 mock 流程,無需 key)
 2. `Cmd+,` 設定 LLM(OpenAI / DeepSeek / GLM / Kimi / Anthropic,切換自動填默認)
-3. 階段 1 輸入需求 → 「重新分析」→ AI 生成規格(五塊)
+3. 階段 1 輸入需求(可點「示例」載入範例)→ 「重新分析」→ AI 生成規格(五塊);header 顯示 token 用量
 4. 確認規格 → AI 生成全棧代碼(契約檢查自動修正)
 5. 「預覽」→ 本機自動 `npm install` + 啟動,跳出預覽視窗
 6. 每階段確認後,`docs/` 自動生成對應 md 文檔(可交付客戶)

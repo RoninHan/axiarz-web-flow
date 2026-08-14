@@ -285,6 +285,7 @@ td[contenteditable]:focus{background:#EFF6FF; box-shadow:0 0 0 1px var(--accent)
   <div class="proj-info" id="proj-info" hidden>
     <span class="proj-name" id="proj-name"></span>
     <span class="proj-path" id="proj-path"></span>
+    <span id="usage" style="font-size:11px;color:var(--muted)" title="本專案 LLM token 用量"></span>
     <button class="btn" onclick="togglePreview()" id="preview-btn" style="padding:3px 10px;min-height:26px;font-size:11.5px">預覽</button>
     <button class="btn" onclick="backToStart()" style="padding:3px 10px;min-height:26px;font-size:11.5px">切換專案</button>
   </div>
@@ -598,6 +599,29 @@ function needKey(e){
 }
 let reqText = TF ? '' : '內部專案任務管理系統:團隊成員可以登入、建立專案與任務、指派成員、設定截止日期、查看儀表板統計。需要角色權限(管理員 / 成員)。';
 
+// 示例需求(降低首次理解成本)
+const EXAMPLES = [
+  { label: '待辦事項 API', text: '一個極簡待辦事項 API:列出 / 新增 / 勾選完成待辦。單一資料表 todos(id、標題 title、是否完成 done、建立時間 createdAt),RESTful,本機 SQLite,純 HTML 前端。' },
+  { label: '內部工單系統', text: '一個內部工單系統:員工登入、提交工單、主管分派與處理、狀態追蹤(待處理 / 處理中 / 已關閉)、列表分頁與統計儀表板。含角色權限(員工 / 主管 / 管理員)。' },
+];
+function fillExample(idx){
+  reqText = EXAMPLES[idx].text;
+  const inp = el('#req-input');
+  if(inp) inp.value = reqText;
+  toast('已載入示例 — 點擊「重新分析」開始');
+}
+
+// 更新 header 的 token 用量顯示(桌面版)
+async function refreshUsage(){
+  if(!TF) return;
+  const u = await TF.getUsage().catch(()=>null);
+  const e = el('#usage');
+  if(e && u){
+    const total = (u.promptTokens||0) + (u.completionTokens||0);
+    e.textContent = total ? `⚡ ${(total/1000).toFixed(1)}k tokens · ${u.calls||0} 次` : '';
+  }
+}
+
 const byId = id => STAGES.find(s => s.id === id);
 const el = sel => document.querySelector(sel);
 
@@ -685,6 +709,10 @@ function stageBody(s){
       <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px">專案資料夾:<span class="mono" style="color:var(--text)">${currentProject}</span></div>
       <div class="req-label">需求描述</div>
       <textarea id="req-input" class="req-input" placeholder="輸入你的需求,例如:一個客戶管理系統,支持登入、客戶 CRUD、儀表板統計…">${reqText}</textarea>
+      <div style="display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap">
+        <span style="font-size:11.5px; color:var(--muted)">示例:</span>
+        ${EXAMPLES.map((x,i)=>`<button class="btn" onclick="fillExample(${i})" style="padding:3px 10px; min-height:26px; font-size:12px">${x.label}</button>`).join('')}
+      </div>
       <div style="display:flex; align-items:center; gap:10px; margin-top:10px">
         <button class="btn" id="req-reanalyze" onclick="reanalyze()">重新分析</button>
         <span style="font-size:11.5px; color:var(--muted)">修改需求後重新分析,下游規格將標記失效</span>
@@ -1383,6 +1411,7 @@ function runStage(s){
         chatAI(`UI 預覽已生成(${r.written.length} 個文件)— 點擊頁面元素可微調文字,確認後作為前端生成基準。`);
         toast('UI 預覽已生成 — 點擊元素微調後確認');
         autoAdvance(s);
+        refreshUsage();
       }catch(e){
         if(flowVersion === myVer){ s.status = 'review'; renderPipeline(); renderArtifact(); renderChatHead(); needKey(e); }
       }
@@ -1414,6 +1443,7 @@ function runStage(s){
           : `測試仍失敗 ${result.fail} 項 — 請退回階段 4 人工處理。`);
         toast(result.fail===0 ? `測試通過 ${result.pass} pass${rounds>1?`(修復 ${rounds-1} 輪)`:''}` : `測試失敗 ${result.fail} 項`);
         autoAdvance(s);
+        refreshUsage();
       }catch(e){
         if(flowVersion === myVer){ s.status = 'review'; renderPipeline(); renderArtifact(); renderChatHead(); needKey(e); }
       }
@@ -1433,6 +1463,7 @@ function runStage(s){
         chatAI(`審查完成:${realFindings.length} 個問題(高→低),可一鍵回修。`);
         toast(`審查完成 — ${realFindings.length} 個問題`);
         autoAdvance(s);
+        refreshUsage();
       }catch(e){
         if(flowVersion === myVer){ s.status = 'review'; renderPipeline(); renderArtifact(); renderChatHead(); needKey(e); }
       }
@@ -1453,6 +1484,7 @@ function runStage(s){
         toast(`已生成 ${r.written.length} 個文件 — ${warn}`);
         loadRealTree();
         autoAdvance(s);
+        refreshUsage();
       }catch(e){
         if(flowVersion === myVer){ s.status = 'review'; renderPipeline(); renderArtifact(); renderChatHead(); needKey(e); }
       }
@@ -1646,6 +1678,7 @@ async function reanalyze(){
       chatAI('規格生成完成 — 請確認五塊內容,可直接編輯表格。');
       renderPipeline(); renderArtifact(); renderChatHead();
       toast('規格已生成 — 請確認(五塊內容)');
+      refreshUsage();
     }catch(e){
       s2.status = 'review';
       renderPipeline(); renderArtifact(); renderChatHead();
@@ -1752,13 +1785,20 @@ if(!projects.length) projects = ['~/dev/projects/task-manager','~/dev/projects/a
 let currentProject = null;
 
 async function renderStart(){
-  if(TF){ const list = await TF.listProjects().catch(()=>[]); if(list && list.length) projects = list; }
+  let noKey = false;
+  if(TF){
+    const list = await TF.listProjects().catch(()=>[]); if(list && list.length) projects = list;
+    const st = await TF.getSettings().catch(()=>({}));
+    noKey = !(st && st.apiKey);
+  }
   const s = el('#start');
   s.innerHTML = `<div class="start-card">
     <div class="start-logo"><span class="dot"></span>TaskFlow</div>
     <h1>選擇專案資料夾</h1>
     <p class="start-sub">選定資料夾後才能開始開發流程 — 生成的代碼會寫入該資料夾</p>
     <button class="btn primary" style="padding:10px 22px; min-height:40px; font-size:14px" onclick="openFolderModal()">選擇資料夾</button>
+    ${TF ? `<button class="btn" style="margin-top:10px; width:100%" onclick="TF.openDemo()">進入演示模式(無需 API key)</button>` : ''}
+    ${noKey ? `<p style="font-size:11.5px; color:var(--amber); margin-top:10px">尚未設定 API key — 生成功能需先設定(Cmd+,),或先看演示</p>` : ''}
     <div class="start-recent">
       <div class="recent-title">最近專案</div>
       ${projects.map(p=>`<div class="recent-item" onclick="openProject('${p.replace(/'/g,"\\'")}')"><span>${p}</span><span style="color:var(--muted)">▸</span></div>`).join('')}

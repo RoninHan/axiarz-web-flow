@@ -33,4 +33,7 @@ contextBridge.exposeInMainWorld('taskflow', {
   onOpenSettings: (cb) => ipcRenderer.on('open-settings', () => cb()),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (s) => ipcRenderer.invoke('settings:set', s),
+  openDemo: () => ipcRenderer.invoke('demo:open'),
+  getUsage: () => ipcRenderer.invoke('usage:get'),
+  resetUsage: () => ipcRenderer.invoke('usage:reset'),
 });
