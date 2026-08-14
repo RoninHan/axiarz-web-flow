@@ -6,7 +6,7 @@
 
 ---
 
-## 一、改動總覽(7 個提交,由舊到新)
+## 一、改動總覽(12 個提交,由舊到新)
 
 | # | Commit | 內容 |
 |---|---|---|
@@ -17,6 +17,11 @@
 | 5 | `6c53206` | **Phase 4 產品體驗**:示例需求 + 無 key 演示模式 + token 成本計量 |
 | 6 | `fa84576` | **真機冒煙驗證**:`smoke.cjs`(17 例,無需 key) |
 | 7 | `01d2304` | **真 LLM 鏈路冒煙**:`smoke-llm.cjs`(有 key 端到端,無 key 跳過) |
+| 8 | `53b8a3a` | **回顧文檔**:`REVIEW.md` 改造回顧與驗收清單 |
+| 9 | `c43b4ec` | **規格編輯落盤**:`spec:save` IPC + `collectSpec` 重建完整規格 + `stripFences` 去重 |
+| 10 | `bc71a11` | **P1 收尾**:`fix()` 解耦注入 + 移除 `callLLM` 未用 `json` 參數 + tree/walk 差異註解 |
+| 11 | `dfc2da1` | **方案 A(rawSpec 保真)**:feature/API 編輯寫回 + request/response 唯讀 + rawSpec 落盤 |
+| 12 | `c46c864` | **P2 收尾**:串流持久化 + 審查優先序/語意回驗 + spike 文檔修正 |
 
 > AI-DLC 的「複雜度分級 + 快路徑」(輕量模式)在 commit `555633e` 與 `01f0bf7` 中落地:規格確認時依 spec.json 自動判定 S/M/L,輕量需求只保留「規格確認」一個人工閘門,其餘階段自動跑通並出報告。
 
@@ -76,10 +81,10 @@
 ## 四、已知限制與遺留
 
 1. **pi 打包分發**:`pi` CLI 需本機安裝;打包未內建 pi + 相容 runtime(PRD 屬 Phase 4+)。
-2. **渲染器為單文件 vanilla JS**(2052 行):未遷 React,繼續加功能會更難維護。
-3. **審查回修驗證為 file+line 比對**:整包重生成後行號漂移可能誤判(源碼 `ponytail` TODO 已標註)。
+2. **渲染器為單文件 vanilla JS**(2116 行):未遷 React,繼續加功能會更難維護。
+3. **API 契約 request/response 為唯讀摘要**(方案 B 未做):方法/路徑/權限可編輯,但 request body 目前是唯讀顯示,完整編輯留待有需求再上。
 4. **safeStorage 降級**:無 keyring 環境(如 headless Linux)會降級為明文存儲。
-5. **prompt 引擎非逐 token 串流**:改以「粗粒度進度事件」(`tool_execution_start`)提供進度感,未做 SSE 逐字串流。
+5. **prompt 引擎非逐 token 串流**:改以「粗粒度進度事件」(`tool_execution_start`)提供進度感,未做 SSE 逐字串流(pi 引擎已是逐 token 串流且會持久化)。
 
 ---
 
@@ -89,4 +94,4 @@
 2. **真機走查一遍完整鏈路 + `smoke:llm`**(補齊 A/B 的 ⬜)。
 3. **渲染器拆分 / 遷 React**(在加測試/審查 UI 前,設行數臨界點觸發)。
 4. **pi 打包策略**:內建 pi + Node22,或明確標註「pi 引擎需自裝」。
-5. **審查回修改語意比對**(替代 file+line)。
+5. **API 契約 request/response 真編輯(方案 B)**:若有真實用戶想改請求體再上。
