@@ -29,8 +29,23 @@ test('完整專案無契約缺失', () => {
     'public/index.html': '<html></html>',
     'public/style.css': 'body{}',
     'package.json': '{}',
+    '.gitignore': 'node_modules/\n.env\n*.db',
+    'README.md': '# 專案',
   });
   assert.deepEqual(contractCheck(dir, spec), []);
+});
+
+test('工程化文件(.gitignore/README)缺失被偵測', () => {
+  const dir = makeDir();
+  writeFiles(dir, {
+    'server.js': 'app.get("/api/v1/projects"); CREATE TABLE users; CREATE TABLE tasks;',
+    'public/index.html': '<html></html>',
+    'public/style.css': 'body{}',
+    'package.json': '{}',
+  });
+  const issues = contractCheck(dir, spec);
+  assert.ok(issues.includes('缺 .gitignore'), issues.join(';'));
+  assert.ok(issues.includes('缺 README.md'), issues.join(';'));
 });
 
 test('缺表與缺 API 被偵測', () => {

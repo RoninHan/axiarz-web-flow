@@ -29,9 +29,12 @@ const BATCHES = [
   {
     name: '工程化', raw: false, refHtml: false,
     system: `你是全棧工程師。生成工程化文件,只輸出 JSON { "files": { "路徑": "內容" } }:
-- package.json: 依賴 express、better-sqlite3;scripts.start = "node server.js"
-- .env.example: PORT、DATABASE_URL 等範例
-- README.md: 含啟動方式(npm install && npm start)`,
+- package.json: 依賴 express、better-sqlite3;"type":"commonjs";scripts 含 start="node server.js"、seed="node seed.js"、test="node --test"
+- .env.example: PORT=3000、DATABASE_URL=sqlite://./data.db 等範例(不含真實密鑰)
+- .gitignore: node_modules/、.env、*.db、*.db-journal、.DS_Store
+- schema.sql: 依 dataModels 的完整建表 DDL(CREATE TABLE,含主鍵/外鍵/約束),供審查與重建參考
+- seed.js: 依 dataModels 插入示範種子數據(每表 2-3 筆),先檢查是否已有資料避免重複
+- README.md: 含專案簡介、目錄結構、啟動方式(npm install && npm start)、API 清單(依 apiContracts)、環境變數說明`,
   },
 ];
 

@@ -55,6 +55,8 @@ function contractCheck(dir, spec) {
   if (!fs.existsSync(path.join(dir, 'public', 'index.html'))) issues.push('缺前端 public/index.html');
   if (!fs.existsSync(path.join(dir, 'public', 'style.css'))) issues.push('缺前端 public/style.css');
   if (!fs.existsSync(path.join(dir, 'package.json'))) issues.push('缺 package.json');
+  if (!fs.existsSync(path.join(dir, '.gitignore'))) issues.push('缺 .gitignore');
+  if (!fs.existsSync(path.join(dir, 'README.md'))) issues.push('缺 README.md');
   return issues;
 }
 
