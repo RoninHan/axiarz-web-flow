@@ -131,11 +131,21 @@ const UI_PLAN = `你是前端設計師。依 spec 判斷需求類型與頁面清
 const UI_HTML_SYSTEM = `你是前端工程師。依 spec 與頁面清單生成 index.html(所有頁面/區塊,中文文案,引用 style.css 與 app.js)。${DESIGN_INTEL}。只輸出 HTML 代碼,不要 markdown 包裝與說明。`;
 const UI_CSS_SYSTEM = `你是前端工程師。依 spec 與 HTML 結構生成 style.css,完整現代樣式,配色依設計參考。只輸出 CSS 代碼。`;
 const UI_JS_SYSTEM = `你是前端工程師。依 spec 與 HTML 結構生成 app.js,mock 數據渲染列表/表單/交互,不調用真實 API。只輸出 JS 代碼。`;
+// 微調描述(多欄位)+ 微調清單 → prompt 註記
+function tweakDesc(t) {
+  const parts = [];
+  if (t.text) parts.push(`文字改為 "${t.text}"`);
+  if (t.fontSize) parts.push(`字型改為 ${t.fontSize}`);
+  if (t.color) parts.push(`文字顏色改為 ${t.color}`);
+  if (t.bg) parts.push(`背景改為 ${t.bg}`);
+  return `- 元素 ${t.sel} ${parts.join('、')}`;
+}
+function tweakNoteText(tweaks) {
+  return (tweaks && tweaks.length) ? `\n\nUI 微調要求(務必套用):\n${tweaks.map(tweakDesc).join('\n')}` : '';
+}
 async function generateUI(spec, tweaks, settings) {
   emitProgress('生成 UI 預覽');
-  const tweakNote = (tweaks && tweaks.length)
-    ? `\n\nUI 微調要求(務必套用):\n${tweaks.map(t=>`- 元素 ${t.sel} 的文字改為 \"${t.new}\"`).join('\n')}`
-    : '';
+  const tweakNote = tweakNoteText(tweaks);
   const user = `spec.json:\n${JSON.stringify(spec, null, 2)}${tweakNote}`;
   // 1) 規劃頁面清單
   let pages = [];
@@ -173,4 +183,4 @@ async function reviewCode({ files, spec }, settings) {
   return Array.isArray(r.findings) ? r.findings : [];
 }
 
-module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, getUsage, resetUsage };
+module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, getUsage, resetUsage, tweakNoteText };

@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { callLLM, extractJSON, emitProgress } = require('./llm');
+const { callLLM, extractJSON, emitProgress, tweakNoteText } = require('./llm');
 const { stripFences } = require('./jsonutil');
 const { contractCheck } = require('./contract');
 const project = require('./project');
@@ -47,9 +47,7 @@ async function generateCode(dir, settings, inject) {
   try { tweaks = project.readTweaks(dir); } catch {}
   let changes = [];
   try { changes = project.readChangeRequests(dir); } catch {}
-  const tweakNote = tweaks.length
-    ? `\n\nUI 微調要求(務必套用):\n${tweaks.map(t=>`- 元素 ${t.sel} 的文字改為 "${t.new}"`).join('\n')}`
-    : '';
+  const tweakNote = tweakNoteText(tweaks);
   const changeNote = changes.length
     ? `\n\n修改要求(務必套用):\n${changes.map(c=>'- ' + c).join('\n')}`
     : '';

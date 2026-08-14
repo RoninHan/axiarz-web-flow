@@ -958,22 +958,46 @@ async function regenUI(){
   }catch(e){ needKey(e); }
   finally{ if(btn){ btn.disabled = false; btn.textContent = '重新生成 UI'; } }
 }
+// rgb(r,g,b)/rgba → #rrggbb(供 color input 用);非 rgb 回傳空字串
+function rgbToHex(c){
+  const m = String(c||'').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if(!m) return '';
+  const h = n => (+n).toString(16).padStart(2,'0');
+  return '#' + h(m[1]) + h(m[2]) + h(m[3]);
+}
 function applyTweak(){
   const wv = el('#ui-webview');
   if(!wv || !uiElem) return;
   const text = el('#ui-text').value.trim();
-  if(!text){ toast('請輸入新文字'); return; }
-  wv.executeJavaScript(`(()=>{const n=document.querySelector(${JSON.stringify(uiElem.sel)});if(!n)return 'missing';n.textContent=${JSON.stringify(text)};return 'ok';})()`).then(r=>{
+  const fontSize = el('#ui-font').value.trim();
+  const color = el('#ui-color').value.trim();
+  const bg = el('#ui-bg').value.trim();
+  const oldColor = rgbToHex(uiElem.color);
+  const oldBg = rgbToHex(uiElem.bg);
+  const chText = !!(text && text !== uiElem.text);
+  const chFont = !!(fontSize && fontSize !== uiElem.fontSize);
+  const chColor = !!(color && color !== oldColor);
+  const chBg = !!(bg && bg !== oldBg);
+  if(!(chText || chFont || chColor || chBg)){ toast('無變更'); return; }
+  const stmts = [];
+  if(chText) stmts.push(`n.textContent=${JSON.stringify(text)}`);
+  if(chFont) stmts.push(`n.style.fontSize=${JSON.stringify(fontSize)}`);
+  if(chColor) stmts.push(`n.style.color=${JSON.stringify(color)}`);
+  if(chBg) stmts.push(`n.style.backgroundColor=${JSON.stringify(bg)}`);
+  wv.executeJavaScript(`(()=>{const n=document.querySelector(${JSON.stringify(uiElem.sel)});if(!n)return 'missing';${stmts.join(';')}return 'ok';})()`).then(r=>{
     if(r==='missing'){ toast('找不到元素(頁面可能已重載)'); return; }
     uiTweaks = uiTweaks.filter(t=>t.sel!==uiElem.sel);
-    uiTweaks.push({ sel: uiElem.sel, old: uiElem.text, new: text });
+    uiTweaks.push({ sel: uiElem.sel,
+      text: chText ? text : undefined, fontSize: chFont ? fontSize : undefined,
+      color: chColor ? color : undefined, bg: chBg ? bg : undefined,
+      oldText: uiElem.text, oldFontSize: uiElem.fontSize, oldColor, oldBg });
     toast(`已套用 — 記錄微調 ${uiTweaks.length} 項`);
   });
 }
 function resetTweak(){
   const wv = el('#ui-webview');
   if(!wv || !uiElem) return;
-  wv.executeJavaScript(`(()=>{const n=document.querySelector(${JSON.stringify(uiElem.sel)});if(!n)return;n.textContent=${JSON.stringify(uiElem.text)};})()`);
+  wv.executeJavaScript(`(()=>{const n=document.querySelector(${JSON.stringify(uiElem.sel)});if(!n)return;n.textContent=${JSON.stringify(uiElem.text)};n.style.fontSize='';n.style.color='';n.style.backgroundColor='';})()`);
   uiTweaks = uiTweaks.filter(t=>t.sel!==uiElem.sel);
   toast('已還原');
 }
@@ -997,10 +1021,19 @@ function uiHTML(){
           <span class="tag" style="color:var(--accent); border-color:var(--accent)">微調</span>
           <span id="ui-elem-info" class="mono" style="font-size:11.5px; color:var(--muted)"></span>
         </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px">
+          <label style="display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted)">文字
+            <input id="ui-text" placeholder="新文字" style="background:var(--panel); border:1px solid var(--border); border-radius:6px; color:var(--text); padding:6px 10px; font-size:13px; outline:none"></label>
+          <label style="display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted)">字型大小
+            <input id="ui-font" placeholder="如 18px" style="background:var(--panel); border:1px solid var(--border); border-radius:6px; color:var(--text); padding:6px 10px; font-size:13px; outline:none"></label>
+          <label style="display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted)">文字顏色
+            <input id="ui-color" type="color" style="width:100%; height:32px; border:1px solid var(--border); border-radius:6px; background:var(--panel); padding:2px"></label>
+          <label style="display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted)">背景
+            <input id="ui-bg" type="color" style="width:100%; height:32px; border:1px solid var(--border); border-radius:6px; background:var(--panel); padding:2px"></label>
+        </div>
         <div style="display:flex; gap:8px; margin-top:8px">
-          <input id="ui-text" placeholder="新文字" style="flex:1; background:var(--panel); border:1px solid var(--border); border-radius:6px; color:var(--text); padding:7px 10px; font-size:13px; outline:none">
-          <button class="btn" style="flex:none" onclick="applyTweak()">套用</button>
-          <button class="btn" style="flex:none" onclick="resetTweak()">還原</button>
+          <button class="btn" onclick="applyTweak()">套用</button>
+          <button class="btn" onclick="resetTweak()">還原</button>
         </div>
       </div>
     </div>`;
@@ -1055,6 +1088,10 @@ function bindUI(){
       el('#ui-elem-info').textContent = `${uiElem.sel} · 「${uiElem.text}」`;
       el('#ui-text').value = '';
       el('#ui-text').placeholder = `改為:${uiElem.text}`;
+      el('#ui-font').value = uiElem.fontSize || '';
+      el('#ui-font').placeholder = uiElem.fontSize || '如 18px';
+      el('#ui-color').value = rgbToHex(uiElem.color);
+      el('#ui-bg').value = rgbToHex(uiElem.bg);
       el('#ui-edit').style.display = '';
     });
     return;
@@ -1645,7 +1682,14 @@ function buildDocMd(id){
     const L = ['# UI 設計','', '- 預覽文件:.taskflow/ui-preview/'];
     if(uiTweaks.length){
       L.push('', '## 微調清單(確認後為生成基準)');
-      uiTweaks.forEach(t=>L.push(`- ${t.sel}:「${t.old}」→「${t.new}」`));
+      uiTweaks.forEach(t=>{
+        const parts = [];
+        if(t.text) parts.push(`文字「${t.oldText}」→「${t.text}」`);
+        if(t.fontSize) parts.push(`字型 ${t.oldFontSize}→${t.fontSize}`);
+        if(t.color) parts.push(`顏色 ${t.oldColor}→${t.color}`);
+        if(t.bg) parts.push(`背景 ${t.oldBg}→${t.bg}`);
+        L.push(`- ${t.sel}:${parts.join('、')}`);
+      });
     }
     return L.join('\n');
   }
