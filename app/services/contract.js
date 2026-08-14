@@ -1,0 +1,60 @@
+const fs = require('fs');
+const path = require('path');
+
+// 遞迴列出檔案(排除 node_modules/.taskflow/.git/docs)
+function walk(dir, base, out) {
+  for (const name of fs.readdirSync(dir)) {
+    const fp = path.join(dir, name);
+    const rel = path.join(base, name);
+    if (name === 'node_modules' || name === '.taskflow' || name === '.git' || name === 'docs') continue;
+    const st = fs.statSync(fp);
+    if (st.isDirectory()) walk(fp, rel, out);
+    else if (st.isFile()) out.push(rel);
+  }
+  return out;
+}
+
+function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// 檢查代碼是否含 method + path 的路由定義(正則匹配,驗證方法而非僅子字串)
+function hasRoute(code, method, aPath) {
+  const m = String(method || 'get').toLowerCase();
+  if (!/^(get|post|put|patch|delete)$/.test(m)) return code.includes(aPath); // 非標準方法降級
+  const norm = aPath.replace(/:[^/]+/g, ':param');   // 路徑參數正規化
+  const alt = [...new Set([aPath, norm])].map(escapeRegExp).join('|');
+  const re = new RegExp(`(app|router)\\s*\\.\\s*${m}\\s*\\(\\s*['"\`](${alt})['"\`]`, 'i');
+  return re.test(code);
+}
+
+// 語意狀態碼(201/204/401/403/404)缺失偵測:契約聲明但代碼未出現 status(...)/sendStatus(...)
+function missingStatusCodes(code, response) {
+  const SEM = ['201', '204', '401', '403', '404'];
+  const declared = Object.keys(response || {}).filter(c => SEM.includes(c));
+  return declared.filter(c => !new RegExp(`status\\s*\\(\\s*${c}\\s*\\)|sendStatus\\s*\\(\\s*${c}\\s*\\)`).test(code));
+}
+
+// 契約檢查:表名 + API(method+path+狀態碼)+ 必要文件
+function contractCheck(dir, spec) {
+  const files = walk(dir, '', []);
+  let code = '';
+  for (const f of files) {
+    try { code += fs.readFileSync(path.join(dir, f), 'utf8'); } catch {}
+  }
+  const issues = [];
+  for (const m of spec.dataModels || []) if (!code.includes(m.table)) issues.push(`缺數據表 ${m.table}`);
+  for (const a of spec.apiContracts || []) {
+    if (!hasRoute(code, a.method, a.path)) {
+      issues.push(`缺 API ${a.method} ${a.path}`);
+      continue;
+    }
+    const miss = missingStatusCodes(code, a.response);
+    if (miss.length) issues.push(`API ${a.method} ${a.path} 缺狀態碼 ${miss.join('/')}`);
+  }
+  if (!fs.existsSync(path.join(dir, 'server.js'))) issues.push('缺 server.js');
+  if (!fs.existsSync(path.join(dir, 'public', 'index.html'))) issues.push('缺前端 public/index.html');
+  if (!fs.existsSync(path.join(dir, 'public', 'style.css'))) issues.push('缺前端 public/style.css');
+  if (!fs.existsSync(path.join(dir, 'package.json'))) issues.push('缺 package.json');
+  return issues;
+}
+
+module.exports = { contractCheck, walk, hasRoute, missingStatusCodes };

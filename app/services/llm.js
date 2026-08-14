@@ -5,6 +5,8 @@ let progressHandler = null;
 function setProgressHandler(fn) { progressHandler = fn; }
 function emitProgress(toolName) { if (progressHandler) { try { progressHandler({ type: 'tool_execution_start', toolName }); } catch {} } }
 
+const { extractJSON } = require('./jsonutil');
+
 // 供應商預設(均為 OpenAI 兼容格式,除 anthropic)
 const PRESETS = {
   openai:    { baseUrl: 'https://api.openai.com/v1',            model: 'gpt-4o' },
@@ -64,12 +66,6 @@ async function callLLM({ system, user, json }, settings) {
     if (e.name === 'AbortError') throw new Error('生成逾時(120s)— 建議改用非推理模型(如 deepseek-chat / glm-4-flash)');
     throw e;
   } finally { clearTimeout(timer); }
-}
-
-function extractJSON(text) {
-  const m = text.match(/```json\s*([\s\S]*?)```/) || text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('無法解析 LLM 的 JSON 輸出');
-  return JSON.parse(m[1] || m[0]);
 }
 
 const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec.json(只輸出 JSON,不要任何說明):

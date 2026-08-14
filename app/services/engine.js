@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { generateCode: promptCode, contractCheck } = require('./generate');
+const { generateCode: promptCode } = require('./generate');
+const { contractCheck } = require('./contract');
 const { generateTests: promptTests, reviewCode: promptReview } = require('./llm');
 const { startPi, ensureAgentDir, PI_BIN } = require('./pi-rpc');
 const { readSettings } = require('./settings');

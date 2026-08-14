@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { callLLM, extractJSON, emitProgress } = require('./llm');
+const { contractCheck } = require('./contract');
 const project = require('./project');
 
 // 全棧代碼拆成小批次;代碼類文件用 raw 輸出(避免 JSON 轉義問題),多文件小批次用 JSON
@@ -32,38 +33,6 @@ const BATCHES = [
 - README.md: 含啟動方式(npm install && npm start)`,
   },
 ];
-
-function walk(dir, base, out) {
-  for (const name of fs.readdirSync(dir)) {
-    const fp = path.join(dir, name);
-    const rel = path.join(base, name);
-    if (name === 'node_modules' || name === '.taskflow' || name === '.git' || name === 'docs') continue;
-    const st = fs.statSync(fp);
-    if (st.isDirectory()) walk(fp, rel, out);
-    else if (st.isFile()) out.push(rel);
-  }
-  return out;
-}
-
-// 契約檢查:掃描生成代碼是否包含 spec 中全部表名與 API 路徑 + 必要文件
-function contractCheck(dir, spec) {
-  const files = walk(dir, '', []);
-  let code = '';
-  for (const f of files) {
-    try { code += fs.readFileSync(path.join(dir, f), 'utf8'); } catch {}
-  }
-  const issues = [];
-  for (const m of spec.dataModels || []) if (!code.includes(m.table)) issues.push(`缺數據表 ${m.table}`);
-  for (const a of spec.apiContracts || []) {
-    const p = a.path.replace(/:[^/]+/g, ':param'); // 路徑參數正規化
-    if (!code.includes(p) && !code.includes(a.path)) issues.push(`缺 API ${a.method} ${a.path}`);
-  }
-  if (!fs.existsSync(path.join(dir, 'server.js'))) issues.push('缺 server.js');
-  if (!fs.existsSync(path.join(dir, 'public', 'index.html'))) issues.push('缺前端 public/index.html');
-  if (!fs.existsSync(path.join(dir, 'public', 'style.css'))) issues.push('缺前端 public/style.css');
-  if (!fs.existsSync(path.join(dir, 'package.json'))) issues.push('缺 package.json');
-  return issues;
-}
 
 function stripFences(text) {
   return String(text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
@@ -134,4 +103,4 @@ async function generateCode(dir, settings) {
   return { written, contract, rounds };
 }
 
-module.exports = { generateCode, contractCheck };
+module.exports = { generateCode };
