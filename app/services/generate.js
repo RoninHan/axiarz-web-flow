@@ -120,8 +120,9 @@ async function generateCode(dir, settings) {
 
     written = [];
     for (const [p, c] of Object.entries(files)) {
-      if (typeof c !== 'string' || p.includes('..')) continue; // 路徑穿越防護
-      const fp = path.join(dir, p);
+      if (typeof c !== 'string') continue;
+      let fp;
+      try { fp = project.resolveIn(dir, p); } catch { continue; }   // 路徑穿越防護
       fs.mkdirSync(path.dirname(fp), { recursive: true });
       fs.writeFileSync(fp, c);
       written.push(p);

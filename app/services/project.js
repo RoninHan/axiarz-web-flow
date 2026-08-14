@@ -1,6 +1,7 @@
 const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { resolveIn } = require('./pathutil');
 
 const STATE_DIR = '.taskflow';
 
@@ -59,8 +60,9 @@ function readJson(dir, name) {
 function writeFiles(dir, files, subdir) {
   const root = path.join(dir, STATE_DIR, subdir);
   for (const [p, c] of Object.entries(files)) {
-    if (typeof c !== 'string' || p.includes('..')) continue;
-    const fp = path.join(root, p);
+    if (typeof c !== 'string') continue;
+    let fp;
+    try { fp = resolveIn(root, p); } catch { continue; }   // 越界路徑跳過
     fs.mkdirSync(path.dirname(fp), { recursive: true });
     fs.writeFileSync(fp, c);
   }
@@ -74,10 +76,12 @@ function saveTweaks(dir, tweaks) {
 }
 // 測試文件寫入專案根 tests/(非 .taskflow;兼容鍵名帶不帶 tests/ 前綴)
 function writeTests(dir, files) {
+  const root = path.join(dir, 'tests');
   for (const [p, c] of Object.entries(files)) {
-    if (typeof c !== 'string' || p.includes('..')) continue;
+    if (typeof c !== 'string') continue;
     const rel = String(p).replace(/^tests[\\/]/, '');
-    const fp = path.join(dir, 'tests', rel);
+    let fp;
+    try { fp = resolveIn(root, rel); } catch { continue; }
     fs.mkdirSync(path.dirname(fp), { recursive: true });
     fs.writeFileSync(fp, c);
   }
@@ -115,9 +119,7 @@ function tree(dir) {
   return out.sort();
 }
 function readFile(dir, rel) {
-  const fp = path.join(dir, rel);
-  if (!fp.startsWith(path.join(dir, ''))) throw new Error('非法路徑');
-  return fs.readFileSync(fp, 'utf8');
+  return fs.readFileSync(resolveIn(dir, rel), 'utf8');
 }
 
-module.exports = { openProject, listProjects, readSpec, writeSpec, writeDocs, tree, readFile, saveState, readState, writeUI, saveTweaks, readTweaks, saveChangeRequests, readChangeRequests, saveJson, readJson, writeFiles, writeTests };
+module.exports = { openProject, listProjects, readSpec, writeSpec, writeDocs, tree, readFile, saveState, readState, writeUI, saveTweaks, readTweaks, saveChangeRequests, readChangeRequests, saveJson, readJson, writeFiles, writeTests, resolveIn };

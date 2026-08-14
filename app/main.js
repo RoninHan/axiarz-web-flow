@@ -117,8 +117,8 @@ function serveUI(dir) {
     const srv = http.createServer((req, res2) => {
       let p = decodeURIComponent((req.url || '/').split('?')[0]);
       if (p === '/') p = '/index.html';
-      const fp = path.join(root, p);
-      if (!fp.startsWith(root)) { res2.writeHead(403); res2.end(); return; }
+      let fp;
+      try { fp = project.resolveIn(root, p); } catch { res2.writeHead(403); res2.end(); return; }
       fs.readFile(fp, (e, d) => {
         if (e) { res2.writeHead(404); res2.end('not found'); return; }
         res2.writeHead(200, { 'Content-Type': (MIME[path.extname(fp)] || 'application/octet-stream') + '; charset=utf-8' });
@@ -216,7 +216,11 @@ ipcMain.handle('preview:start', async (_e, dir) => {
 ipcMain.handle('preview:stop', () => stopPreview());
 
 // 在系統默認編輯器打開文件
-ipcMain.handle('file:open-external', (_e, { dir, rel }) => shell.openPath(path.join(dir, rel)));
+ipcMain.handle('file:open-external', (_e, { dir, rel }) => {
+  let fp;
+  try { fp = project.resolveIn(dir, rel); } catch { return '非法路徑'; }
+  return shell.openPath(fp);
+});
 
 // 階段 3:LLM 生成 UI 預覽 → 寫入 .taskflow/ui-preview/
 ipcMain.handle('llm:ui', async (_e, { dir }) => {
