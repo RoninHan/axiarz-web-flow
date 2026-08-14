@@ -49,6 +49,8 @@
 cd app
 npm install          # 首次
 npm start            # 啟動桌面應用
+npm test             # 單元測試(22 例)
+npm run smoke        # 真機冒煙驗證(無需 API key)
 ```
 
 瀏覽器演示模式(無 Electron,mock 流程):直接打開 `index.html`。
