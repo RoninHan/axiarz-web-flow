@@ -7,4 +7,9 @@ function extractJSON(text) {
   return JSON.parse(m[1] || m[0]);
 }
 
-module.exports = { extractJSON };
+// 去除 markdown 代碼圍欄(```lang ... ```)
+function stripFences(text) {
+  return String(text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
+}
+
+module.exports = { extractJSON, stripFences };

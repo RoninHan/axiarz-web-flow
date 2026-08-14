@@ -186,6 +186,15 @@ ipcMain.handle('project:read', (_e, { dir, rel }) => project.readFile(dir, rel))
 ipcMain.handle('state:save', (_e, { dir, state }) => project.saveState(dir, state));
 ipcMain.handle('state:read', (_e, dir) => project.readState(dir));
 ipcMain.handle('spec:read', (_e, dir) => project.readSpec(dir));
+// 規格編輯落盤:保留 meta,並依當前 spec 重算複雜度
+ipcMain.handle('spec:save', (_e, { dir, spec }) => {
+  try {
+    const old = project.readSpec(dir);
+    spec.meta = Object.assign({}, old && old.meta, spec.meta);
+    spec.meta.complexity = assessComplexity(spec);
+    return project.writeSpec(dir, spec);
+  } catch (e) { return { error: e.message }; }
+});
 
 // LLM:需求 → spec.json(寫入 .taskflow/spec.json);失敗返回 { error },避免 IPC 前綴洩漏
 ipcMain.handle('llm:spec', async (_e, { dir, requirement }) => {

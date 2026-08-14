@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('taskflow', {
   tree: (dir) => ipcRenderer.invoke('project:tree', dir),
   readFile: (dir, rel) => ipcRenderer.invoke('project:read', { dir, rel }),
   readSpec: (dir) => ipcRenderer.invoke('spec:read', dir),
+  saveSpec: (dir, spec) => ipcRenderer.invoke('spec:save', { dir, spec }),
   saveState: (dir, state) => ipcRenderer.invoke('state:save', { dir, state }),
   readState: (dir) => ipcRenderer.invoke('state:read', dir),
   generateSpec: (dir, requirement) => ipcRenderer.invoke('llm:spec', { dir, requirement }),

@@ -15,7 +15,7 @@ function addUsage(promptTokens, completionTokens) {
 function getUsage() { return Object.assign({}, usage); }
 function resetUsage() { usage = { promptTokens: 0, completionTokens: 0, calls: 0 }; }
 
-const { extractJSON } = require('./jsonutil');
+const { extractJSON, stripFences } = require('./jsonutil');
 
 // 供應商預設(均為 OpenAI 兼容格式,除 anthropic)
 const PRESETS = {
@@ -131,9 +131,6 @@ const UI_PLAN = `你是前端設計師。依 spec 判斷需求類型與頁面清
 const UI_HTML_SYSTEM = `你是前端工程師。依 spec 與頁面清單生成 index.html(所有頁面/區塊,中文文案,引用 style.css 與 app.js)。${DESIGN_INTEL}。只輸出 HTML 代碼,不要 markdown 包裝與說明。`;
 const UI_CSS_SYSTEM = `你是前端工程師。依 spec 與 HTML 結構生成 style.css,完整現代樣式,配色依設計參考。只輸出 CSS 代碼。`;
 const UI_JS_SYSTEM = `你是前端工程師。依 spec 與 HTML 結構生成 app.js,mock 數據渲染列表/表單/交互,不調用真實 API。只輸出 JS 代碼。`;
-function stripFences(text) {
-  return String(text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
-}
 async function generateUI(spec, tweaks, settings) {
   emitProgress('生成 UI 預覽');
   const tweakNote = (tweaks && tweaks.length)

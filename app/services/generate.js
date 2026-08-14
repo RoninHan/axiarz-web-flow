@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { callLLM, extractJSON, emitProgress } = require('./llm');
+const { stripFences } = require('./jsonutil');
 const { contractCheck } = require('./contract');
 const project = require('./project');
 
@@ -33,10 +34,6 @@ const BATCHES = [
 - README.md: 含啟動方式(npm install && npm start)`,
   },
 ];
-
-function stripFences(text) {
-  return String(text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
-}
 
 async function generateCode(dir, settings) {
   const spec = project.readSpec(dir);

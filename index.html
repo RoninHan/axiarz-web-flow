@@ -1294,7 +1294,10 @@ async function confirmStage(id, auto){
   const s = byId(id);
   if(s.status!=='review') return;
   s.status = 'done';   // 先標 done,防重入
-  if(s.id===2) await reassessComplexity();   // 規格確認時依當前編輯重新評估複雜度
+  if(s.id===2){
+    await reassessComplexity();   // 依當前編輯重新評估複雜度
+    if(TF && currentProject) TF.saveSpec(currentProject, collectSpec()).catch(()=>{});   // 編輯落盤
+  }
   if(TF && s.id===3 && currentProject && uiTweaks.length){
     TF.saveTweaks(currentProject, uiTweaks).catch(()=>{});
   }
@@ -1320,14 +1323,35 @@ function autoAdvance(s){
   confirmStage(s.id, true);
 }
 
-// 由當前 in-memory 規格重建 spec.json 形狀(供重新評估)
+// 由當前 in-memory 規格重建 spec.json 形狀(供重新評估 + 落盤)
+const CONS_FULL = { pk:'pk', nn:'not null', uq:'unique', def:'default' };
 function collectSpec(){
   return {
     features: SPEC.features.map(f=>({ id:f[0], name:f[1], description:f[2], priority:f[3] })),
-    dataModels: MODELS.map(m=>({ table:m.name, fields:(m.fields||[]).map(f=>({ name:f.name, type:f.type, constraints:f.cons, fk:f.fk, enumValues:f.enumVals })) })),
-    apiContracts: SPEC.apis.map(a=>({ method:a[0], path:a[1], auth:(a[4] && a[4]!=='—') ? a[4] : 'none' })),
-    techStack: { selected: stackSel, extraRequirement: stackExtra },
-    deployment: { target: deploySel },
+    dataModels: MODELS.map(m=>({ table:m.name, fields:(m.fields||[]).map(f=>({
+      name:f.name, type:f.type,
+      constraints:(f.cons||[]).map(c=>CONS_FULL[c]||c),
+      fk:f.fk, enumValues:f.enumVals,
+    })) })),
+    apiContracts: SPEC.apis.map(a=>{
+      const method = a[0], path = a[1], auth = (a[4] && a[4]!=='—') ? a[4] : 'none';
+      let request = {};
+      try { request = JSON.parse(a[2]) || {}; } catch { request = {}; }
+      const response = {};
+      String(a[3]||'').split('/').filter(Boolean).forEach(c => { response[c] = {}; });
+      return { method, path, auth, request, response };
+    }),
+    techStack: {
+      selected: stackSel, extraRequirement: stackExtra,
+      options: STACKS.map(s=>({ id:s.id, label:s.label, frontend:s.frontend, backend:s.backend, db:s.db, auth:s.auth })),
+      customStack: stackCustom,
+    },
+    deployment: {
+      target: deploySel,
+      options: DEPLOYS.map(d=>({ id:d.id, label:d.label, desc:d.desc })),
+      envVars: String(deployEnv||'').split('\n').map(s=>s.trim()).filter(Boolean),
+      ciCd: !!deployCi,
+    },
   };
 }
 
