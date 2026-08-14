@@ -332,6 +332,7 @@ const TIER_GATE_PLANS = {
 const CX_TIERS = { S:'輕量', M:'標準', L:'完整' };
 let gatePlan = {};          // 生效的閘門計畫;缺省視為 gate
 let complexityInfo = null;  // {tier,score,reasons,confidence,gatePlan,override}
+let rawSpec = null;         // generateSpec 的原始完整 spec(保 request/response/rationale/meta)
 function stageMode(id){ return (gatePlan && gatePlan[id]) || 'gate'; }
 
 const SUBS = {
@@ -752,7 +753,7 @@ function specHTML(){
 }
 function specTable(t){
   if(t==='features') return `<table><tr><th>ID</th><th>功能</th><th>說明</th><th>優先級</th></tr>
-    ${SPEC.features.map((r,i)=>`<tr><td class="mono">${r[0]}</td><td contenteditable data-cell>${r[1]}</td><td contenteditable data-cell>${r[2]}</td><td><span class="tag ${r[3]==='P0'?'p0':'p1'}">${r[3]}</span></td></tr>`).join('')}</table>`;
+    ${SPEC.features.map((r,i)=>`<tr><td class="mono">${r[0]}</td><td contenteditable data-fi="${i}" data-col="1">${r[1]}</td><td contenteditable data-fi="${i}" data-col="2">${r[2]}</td><td><span class="tag ${r[3]==='P0'?'p0':'p1'}">${r[3]}</span></td></tr>`).join('')}</table>`;
   if(t==='models') return `<div class="models">
     ${MODELS.map((m,ti)=>`
     <div class="model-card">
@@ -784,7 +785,7 @@ function specTable(t){
     </div>`).join('')}
   </div>`;
   if(t==='apis') return `<div style="display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--accent); background:#EFF6FF; border:1px solid #BFDBFE; border-radius:6px; padding:6px 10px; margin:4px 0 10px"><b>RESTful 硬性要求</b>·資源複數命名 / 語意動詞 / 語意狀態碼 / 巢狀資源參數 :projectId · :taskId / 列表分頁</div><table><tr><th>方法</th><th>路徑</th><th>請求</th><th>響應</th><th>權限</th></tr>
-    ${SPEC.apis.map(r=>`<tr><td><span class="tag green">${r[0]}</span></td><td class="mono" contenteditable data-cell>${r[1]}</td><td contenteditable data-cell>${r[2]}</td><td contenteditable data-cell>${r[3]}</td><td><span class="tag">${r[4]}</span></td></tr>`).join('')}</table>`;
+    ${SPEC.apis.map((r,i)=>`<tr><td><span class="tag green">${r[0]}</span></td><td class="mono" contenteditable data-ai="${i}" data-col="1">${r[1]}</td><td class="mono" style="color:var(--muted)" title="唯讀摘要">${r[2]}</td><td style="color:var(--muted)" title="唯讀摘要">${r[3]}</td><td><span class="tag">${r[4]}</span></td></tr>`).join('')}</table>`;
   if(t==='deploy') return `<div class="stack-grid">
     ${DEPLOYS.map(s=> s.custom
       ? `<div class="deploy-opt ${s.id===deploySel?'sel':''}" data-deploy="${s.id}" role="radio" aria-checked="${s.id===deploySel}" tabindex="0">
@@ -828,7 +829,15 @@ function specTable(t){
 function bindSpec(){
   el('#artifact').querySelectorAll('.tab').forEach(t=>t.onclick=()=>{specTab=t.dataset.tab; renderArtifact();});
   el('#artifact').querySelectorAll('td[contenteditable]').forEach(td=>{
-    td.addEventListener('blur',()=>{ if(td.textContent.trim()!==td.dataset.orig){ td.classList.add('tcell-edited'); markSpecDirty(); toast('規格已更新 — 生效於後續所有階段'); } });
+    td.addEventListener('blur',()=>{
+      const v = td.textContent.trim();
+      if(v === td.dataset.orig) return;
+      td.classList.add('tcell-edited');
+      if(td.dataset.fi !== undefined) SPEC.features[+td.dataset.fi][+td.dataset.col] = v;       // 功能列寫回
+      else if(td.dataset.ai !== undefined) SPEC.apis[+td.dataset.ai][+td.dataset.col] = v;      // API 路徑寫回
+      markSpecDirty();
+      toast('規格已更新 — 生效於後續所有階段');
+    });
     td.dataset.orig = td.textContent.trim();
   });
   el('#artifact').querySelectorAll('.stack-opt').forEach(opt=>{
@@ -1324,8 +1333,11 @@ function autoAdvance(s){
 }
 
 // 由當前 in-memory 規格重建 spec.json 形狀(供重新評估 + 落盤)
+// 可編輯欄位取自 UI;request/response/rationale 等不可編輯欄位取自 rawSpec(保真)
 const CONS_FULL = { pk:'pk', nn:'not null', uq:'unique', def:'default' };
 function collectSpec(){
+  const base = rawSpec || {};
+  const baseApis = base.apiContracts || [];
   return {
     features: SPEC.features.map(f=>({ id:f[0], name:f[1], description:f[2], priority:f[3] })),
     dataModels: MODELS.map(m=>({ table:m.name, fields:(m.fields||[]).map(f=>({
@@ -1333,25 +1345,27 @@ function collectSpec(){
       constraints:(f.cons||[]).map(c=>CONS_FULL[c]||c),
       fk:f.fk, enumValues:f.enumVals,
     })) })),
-    apiContracts: SPEC.apis.map(a=>{
-      const method = a[0], path = a[1], auth = (a[4] && a[4]!=='—') ? a[4] : 'none';
-      let request = {};
-      try { request = JSON.parse(a[2]) || {}; } catch { request = {}; }
-      const response = {};
-      String(a[3]||'').split('/').filter(Boolean).forEach(c => { response[c] = {}; });
-      return { method, path, auth, request, response };
+    apiContracts: SPEC.apis.map((a, i)=>{
+      const raw = baseApis[i] || {};
+      const auth = (a[4] && a[4]!=='—') ? a[4] : (raw.auth || 'none');
+      let response = raw.response;
+      if (!response || !Object.keys(response).length) {   // 無 raw 時回退依狀態碼 keys 重建
+        response = {};
+        String(a[3]||'').split('/').filter(Boolean).forEach(c => { response[c] = {}; });
+      }
+      return { method: a[0], path: a[1], auth, request: raw.request || {}, response };
     }),
-    techStack: {
+    techStack: Object.assign({}, base.techStack, {
       selected: stackSel, extraRequirement: stackExtra,
       options: STACKS.map(s=>({ id:s.id, label:s.label, frontend:s.frontend, backend:s.backend, db:s.db, auth:s.auth })),
       customStack: stackCustom,
-    },
-    deployment: {
+    }),
+    deployment: Object.assign({}, base.deployment, {
       target: deploySel,
       options: DEPLOYS.map(d=>({ id:d.id, label:d.label, desc:d.desc })),
       envVars: String(deployEnv||'').split('\n').map(s=>s.trim()).filter(Boolean),
       ciCd: !!deployCi,
-    },
+    }),
   };
 }
 
@@ -1579,6 +1593,7 @@ function openExport(){
 /* 真實規格落地(LLM 返回 → 原型結構) */
 function hydrateSpec(spec){
   if(!spec) return;
+  rawSpec = spec;   // 保留原始完整 spec(供落盤時保真 request/response/rationale)
   if(Array.isArray(spec.features)){
     SPEC.features = spec.features.map(f=>[f.id||'', f.name||'', f.description||'', f.priority||'P1']);
   }
@@ -1858,6 +1873,7 @@ function resetPipeline(){
   uiPreviewUrl = null; uiTweaks = []; uiElem = null;
   changeReqs = []; testReal = null; realFindings = null;
   specDirty = false;
+  rawSpec = null; complexityInfo = null; gatePlan = {};   // 切換專案時重置規格/複雜度狀態
   curFile = 'prisma/schema.prisma'; specTab = 'features';
   stackSel = 'fullstack-js'; stackExtra = ''; stackCustom = {frontend:'',backend:'',db:'',auth:''};
   deploySel = 'preview'; deployEnv = ''; deployCustom = ''; deployCi = true;
