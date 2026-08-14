@@ -8,6 +8,7 @@ const project = require('./services/project');
 const { generateSpec, generateUI, setProgressHandler, getUsage, resetUsage } = require('./services/llm');
 const engine = require('./services/engine');
 const { assessComplexity } = require('./services/complexity');
+const { resolveStack } = require('./services/stacks');
 const { runTests } = require('./services/tests');
 const { readSettings, writeSettings } = require('./services/settings');
 
@@ -137,16 +138,31 @@ function serveUI(dir) {
 
 async function startPreview(dir) {
   stopPreview();
-  if (!fs.existsSync(path.join(dir, 'package.json'))) throw new Error('專案內沒有 package.json — 請先完成代碼生成');
-  if (!fs.existsSync(path.join(dir, 'node_modules'))) {
+  const spec = project.readSpec(dir);
+  const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+  const isPy = stack.lang === 'python';
+  if (!fs.existsSync(path.join(dir, stack.depFile))) throw new Error(`專案內沒有 ${stack.depFile} — 請先完成代碼生成`);
+  if (isPy) {
+    logToUI('安裝依賴 pip install…');
+    await run(process.platform === 'win32' ? 'pip' : 'pip3', ['install', '-r', 'requirements.txt'], dir);
+  } else if (!fs.existsSync(path.join(dir, 'node_modules'))) {
     logToUI('安裝依賴 npm install…');
     await run('npm', ['install', '--no-audit', '--no-fund'], dir);
   }
   const port = await freePort(3000);
   logToUI('啟動伺服器…');
-  const proc = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['start'], {
-    cwd: dir, env: { ...process.env, PORT: String(port) }, shell: process.platform === 'win32',
-  });
+  let proc, readyMark;
+  if (isPy) {
+    proc = spawn('uvicorn', ['main:app', '--host', '127.0.0.1', '--port', String(port)], {
+      cwd: dir, env: { ...process.env }, shell: process.platform === 'win32',
+    });
+    readyMark = 'Uvicorn running on';
+  } else {
+    proc = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['start'], {
+      cwd: dir, env: { ...process.env, PORT: String(port) }, shell: process.platform === 'win32',
+    });
+    readyMark = 'listening on';
+  }
   previewProc = proc;
   const url = `http://127.0.0.1:${port}`;
   return new Promise((resolve, reject) => {
@@ -154,7 +170,7 @@ async function startPreview(dir) {
     const onData = (d) => {
       const s = String(d);
       logToUI(s);
-      if (s.includes('listening on')) {
+      if (s.includes(readyMark)) {
         clearTimeout(t);
         previewWin = new BrowserWindow({ width: 1200, height: 820, title: `TaskFlow 預覽 — ${url}` });
         previewWin.loadURL(url);
@@ -269,11 +285,13 @@ ipcMain.handle('llm:tests', async (_e, { dir }) => {
 });
 ipcMain.handle('test:run', async (_e, dir) => {
   try {
-    if (!fs.existsSync(path.join(dir, 'node_modules'))) {
+    const spec = project.readSpec(dir);
+    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+    if (stack.lang !== 'python' && !fs.existsSync(path.join(dir, 'node_modules'))) {
       logToUI('安裝依賴 npm install…');
       await run('npm', ['install', '--no-audit', '--no-fund'], dir);
     }
-    return await runTests(dir);
+    return await runTests(dir, 90000, stack);
   } catch (e) { return { error: e.message }; }
 });
 // 審查輸入:讀取 spec + 採集代碼文件(供審查與回驗共用)

@@ -111,6 +111,22 @@ test('分層後端(routes/controllers/models 目錄)被契約檢查識別', () =
   assert.deepEqual(contractCheck(dir, spec), []);
 });
 
+test('FastAPI 路由(@router.get 裝飾器)被契約檢查識別', () => {
+  const dir = makeDir();
+  writeFiles(dir, {
+    'main.py': 'from fastapi import FastAPI; app=FastAPI();',
+    'database.py': 'CREATE TABLE users; CREATE TABLE tasks;',
+    'routers/projects.py': '@router.get("/api/v1/projects")\n@router.post("/api/v1/projects/:projectId/tasks")',
+    'public/index.html': '<html></html>',
+    'public/style.css': 'body{}',
+    'requirements.txt': 'fastapi\nuvicorn',
+    '.gitignore': '__pycache__/',
+    'README.md': '# x',
+  });
+  const pySpec = Object.assign({}, spec, { techStack: { selected: 'python' } });
+  assert.deepEqual(contractCheck(dir, pySpec), []);
+});
+
 test('契約聲明語意狀態碼但代碼缺失 → 偵測', () => {
   const dir = makeDir();
   writeFiles(dir, {

@@ -165,9 +165,17 @@ const TEST_SYSTEM = `你是測試工程師。為 Express + SQLite 應用寫 API 
 - 依 spec.apiContracts 逐端點測:正確狀態碼、關鍵響應欄位、權限(401/403/404)
 - 斷言用 assert
 只輸出 JSON: { "files": { "api.test.js": "內容" } }`;
+const FASTAPI_TEST_SYSTEM = `你是測試工程師。為 FastAPI + SQLite 應用寫 API 集成測試:
+- 用 pytest + fastapi TestClient,零額外依賴
+- 測試文件 test_api.py:from main import app;用 TestClient(app) 呼叫各端點
+- 依 spec.apiContracts 逐端點測:正確狀態碼、關鍵響應欄位、權限(401/403/404)
+- 斷言用 assert
+只輸出 JSON: { "files": { "test_api.py": "內容" } }`;
 async function generateTests(spec, settings) {
   emitProgress('生成測試');
-  const text = await callLLM({ system: TEST_SYSTEM, user: `spec.json:\n${JSON.stringify(spec, null, 2)}` }, settings);
+  const isPy = spec && spec.techStack && spec.techStack.selected === 'python';
+  const system = isPy ? FASTAPI_TEST_SYSTEM : TEST_SYSTEM;
+  const text = await callLLM({ system, user: `spec.json:\n${JSON.stringify(spec, null, 2)}` }, settings);
   return extractJSON(text);
 }
 

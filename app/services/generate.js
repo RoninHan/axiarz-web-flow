@@ -3,40 +3,11 @@ const path = require('path');
 const { callLLM, extractJSON, emitProgress, tweakNoteText } = require('./llm');
 const { stripFences } = require('./jsonutil');
 const { contractCheck } = require('./contract');
+const { resolveStack } = require('./stacks');
 const project = require('./project');
 
-// 全棧代碼拆成小批次;代碼類文件用 raw 輸出(避免 JSON 轉義問題),多文件小批次用 JSON
-// 後端分層命名約定(各批次共用,確保跨檔 import 一致;table 名如 users/tasks 用原樣複數)
-const LAYER_CONV = `後端分層命名約定(嚴格遵守,以 dataModels 的 table 名原樣使用,如 users/tasks):
-- models/<table>.model.js: Model 層,匯出物件(如 { findAll, findById, create, update, remove }),require('../db.js') 做 CRUD
-- services/<table>.service.js: Service 層,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯與參數驗證
-- controllers/<table>.controller.js: Controller 層,匯出物件,require('../services/<table>.service.js'),處理 req/res
-- routes/index.js: 用 express.Router(),依 apiContracts 以「完整路徑」(與 path 一致,如 /api/v1/projects)定義 router.METHOD 並調 controller,匯出 router`;
-const BATCHES = [
-  {
-    name: '後端骨架', raw: false, refHtml: false,
-    system: `你是後端工程師。${LAYER_CONV}
-生成後端骨架,只輸出 JSON { "files": { "路徑": "內容" } }:
-- server.js: Express 入口;app.use(express.json())、app.use(express.static('public'))、app.use(require('./routes')) 掛載路由;綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
-- db.js: better-sqlite3 連接與建表(依 dataModels,含 constraints 與 fk),匯出 db 物件
-文件完整可運行,不要省略。`,
-  },
-  {
-    name: 'Model+Service 層', raw: false, refHtml: false,
-    system: `你是後端工程師。${LAYER_CONV}
-生成 Model 與 Service 兩層,只輸出 JSON { "files": { "路徑": "內容" } }:
-- models/<table>.model.js: 每張 dataModels 表一個檔,匯出 { findAll, findById, create, update, remove },用 require('../db.js') 做 CRUD
-- services/<table>.service.js: 每表一個檔,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯、參數驗證、權限判斷(依 apiContracts 的 auth)
-文件完整可運行,不要省略。`,
-  },
-  {
-    name: 'Controller+Route 層', raw: false, refHtml: false,
-    system: `你是後端工程師。${LAYER_CONV}
-生成 Controller 與路由,只輸出 JSON { "files": { "路徑": "內容" } }:
-- controllers/<table>.controller.js: 每表一個檔,匯出物件,require('../services/<table>.service.js'),處理 req/res,回傳正確狀態碼(200/201/204/401/403/404)
-- routes/index.js: 用 express.Router(),依 apiContracts 逐端點以「完整路徑」定義 router.METHOD(如 router.get('/api/v1/projects', projectsController.list)),調對應 controller,匯出 router
-文件完整可運行,不要省略。`,
-  },
+// ============ 前端批次(兩棧共用;方案 A 有 UI 預覽時改用) ============
+const FRONTEND_BATCHES = [
   {
     name: '前端 HTML', raw: true, refHtml: false, path: 'public/index.html',
     system: `你是前端工程師。依 spec.json 生成前端首頁 index.html:調用後端 API 實現主要功能,中文文案,引用 style.css 與 app.js,完整語義化 HTML。只輸出 HTML 代碼,不要 markdown 包裝與說明。`,
@@ -49,7 +20,77 @@ const BATCHES = [
     name: '前端 JS', raw: true, refHtml: true, path: 'public/app.js',
     system: `你是前端工程師。依 spec.json 與 HTML 結構生成 app.js:fetch 調用後端 API,渲染列表/表單/交互,綁定 HTML 元素。只輸出 JS 代碼,不要 markdown 包裝。`,
   },
+];
+
+// ============ Express(fullstack-js)後端 ============
+const EXPRESS_CONV = `後端分層命名約定(嚴格遵守,以 dataModels 的 table 名原樣使用,如 users/tasks):
+- models/<table>.model.js: Model 層,匯出物件(如 { findAll, findById, create, update, remove }),require('../db.js') 做 CRUD
+- services/<table>.service.js: Service 層,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯與參數驗證
+- controllers/<table>.controller.js: Controller 層,匯出物件,require('../services/<table>.service.js'),處理 req/res
+- routes/index.js: 用 express.Router(),依 apiContracts 以「完整路徑」(與 path 一致)定義 router.METHOD 並調 controller,匯出 router`;
+const EXPRESS_BACKEND = [
   {
+    name: '後端骨架', raw: false, refHtml: false,
+    system: `你是後端工程師。${EXPRESS_CONV}
+生成後端骨架,只輸出 JSON { "files": { "路徑": "內容" } }:
+- server.js: Express 入口;app.use(express.json())、app.use(express.static('public'))、app.use(require('./routes')) 掛載路由;綁定 127.0.0.1,端口 process.env.PORT || 3000;啟動輸出 console.log('listening on http://127.0.0.1:'+port)
+- db.js: better-sqlite3 連接與建表(依 dataModels,含 constraints 與 fk),匯出 db 物件
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Model+Service 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${EXPRESS_CONV}
+生成 Model 與 Service 兩層,只輸出 JSON { "files": { "路徑": "內容" } }:
+- models/<table>.model.js: 每張 dataModels 表一個檔,匯出 { findAll, findById, create, update, remove },用 require('../db.js') 做 CRUD
+- services/<table>.service.js: 每表一個檔,匯出物件,require('../models/<table>.model.js'),封裝業務邏輯、參數驗證、權限判斷(依 apiContracts 的 auth)
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Controller+Route 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${EXPRESS_CONV}
+生成 Controller 與路由,只輸出 JSON { "files": { "路徑": "內容" } }:
+- controllers/<table>.controller.js: 每表一個檔,匯出物件,require('../services/<table>.service.js'),處理 req/res,回傳正確狀態碼(200/201/204/401/403/404)
+- routes/index.js: 用 express.Router(),依 apiContracts 逐端點以「完整路徑」定義 router.METHOD(如 router.get('/api/v1/projects', projectsController.list)),調對應 controller,匯出 router
+文件完整可運行,不要省略。`,
+  },
+];
+
+// ============ FastAPI(python)後端 ============
+const FASTAPI_CONV = `Python/FastAPI 分層命名約定(嚴格遵守,以 dataModels 的 table 名原樣使用,如 users/tasks):
+- database.py: SQLAlchemy create_engine + SessionLocal + Base,並建表(依 dataModels);提供 get_db 依賴
+- models/<table>.py: SQLAlchemy 模型類(如 class User(Base)),from database import Base
+- services/<table>.py: 業務邏輯函數,from models.<table> import <模型類>,用 get_db 做 CRUD
+- routers/<table>.py: APIRouter,@router.get("/api/v1/...") 用「完整路徑」,from services.<table> import 函數
+- main.py: 依序 include_router(各 router),最後 app.mount("/", StaticFiles(directory="public", html=True)) 服務前端`;
+const FASTAPI_BACKEND = [
+  {
+    name: '後端骨架', raw: false, refHtml: false,
+    system: `你是後端工程師。${FASTAPI_CONV}
+生成 FastAPI 骨架,只輸出 JSON { "files": { "路徑": "內容" } }:
+- main.py: FastAPI 入口;app=FastAPI();include_router(各 routers);最後 app.mount("/", StaticFiles(directory="public", html=True), name="static") 服務前端
+- database.py: SQLAlchemy create_engine(sqlite)+ SessionLocal + Base,依 dataModels 建表,提供 get_db 依賴
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Model+Service 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${FASTAPI_CONV}
+生成 Model 與 Service 兩層,只輸出 JSON { "files": { "路徑": "內容" } }:
+- models/<table>.py: 每張 dataModels 表一個檔,SQLAlchemy 模型類(from database import Base)
+- services/<table>.py: 每表一個檔,業務邏輯與參數驗證、權限判斷(依 apiContracts 的 auth),用 get_db 做 CRUD
+文件完整可運行,不要省略。`,
+  },
+  {
+    name: 'Router 層', raw: false, refHtml: false,
+    system: `你是後端工程師。${FASTAPI_CONV}
+生成 routers,只輸出 JSON { "files": { "路徑": "內容" } }:
+- routers/<table>.py: 每表一個檔,APIRouter();依 apiContracts 用「完整路徑」定義 @router.get/post/put/patch/delete(如 @router.get("/api/v1/projects")),調 service,回正確狀態碼(200/201/204 用 status_code、404/401/403 用 HTTPException)
+文件完整可運行,不要省略。`,
+  },
+];
+
+// ============ 工程化(每棧不同) ============
+const ENGINEERING = {
+  'fullstack-js': {
     name: '工程化', raw: false, refHtml: false,
     system: `你是全棧工程師。生成工程化文件,只輸出 JSON { "files": { "路徑": "內容" } }:
 - package.json: 依賴 express、better-sqlite3;"type":"commonjs";scripts 含 start="node server.js"、seed="node seed.js"、test="node --test"
@@ -59,7 +100,17 @@ const BATCHES = [
 - seed.js: 依 dataModels 插入示範種子數據(每表 2-3 筆),先檢查是否已有資料避免重複
 - README.md: 含專案簡介、目錄結構、啟動方式(npm install && npm start)、API 清單(依 apiContracts)、環境變數說明`,
   },
-];
+  'python': {
+    name: '工程化', raw: false, refHtml: false,
+    system: `你是全棧工程師。生成工程化文件,只輸出 JSON { "files": { "路徑": "內容" } }:
+- requirements.txt: fastapi、uvicorn[standard]、sqlalchemy、pydantic、pytest、httpx
+- .env.example: DATABASE_URL=sqlite:///./data.db(不含真實密鑰)
+- .gitignore: __pycache__/、*.pyc、.venv/、.env、*.db、.DS_Store
+- schema.sql: 依 dataModels 的完整建表 DDL(CREATE TABLE,含主鍵/外鍵/約束)
+- seed.py: 依 dataModels 插入示範種子數據(每表 2-3 筆),先檢查是否已有資料避免重複
+- README.md: 含專案簡介、目錄結構、啟動方式(pip install -r requirements.txt && uvicorn main:app --reload)、API 清單(依 apiContracts)、環境變數說明`,
+  },
+};
 
 // 將 UI 預覽的 app.js(純 mock)改造成調用後端 API 的版本
 const UI_API_SYSTEM = `你是前端工程師。依 spec.json 的 API 契約,把下面這份「UI 預覽」的 app.js 改成調用後端 API 的版本:
@@ -94,9 +145,13 @@ async function generateCode(dir, settings, inject) {
     ? `\n\n審查待修問題(請一併修復):\n${rvFindings.findings.map(f=>`- [${f.severity}] ${f.file}${f.line?':'+f.line:''} ${f.desc}`).join('\n')}`
     : '';
   const ts = spec.techStack || {};
-  const sel = (ts.options || []).find(o => o.id === ts.selected) || {};
-  const stackNote = `\n\n技術棧(必須嚴格依此生成,不得替換):\n- 方案: ${sel.label || ts.selected || 'classic-mpa'}\n- 前端: ${sel.frontend || 'Vanilla JS'}\n- 後端: ${sel.backend || 'Express'}\n- 資料庫: ${sel.db || 'SQLite'}\n- 認證: ${sel.auth || '—'}\n${ts.extraRequirement ? '- 額外要求(務必滿足): ' + ts.extraRequirement : ''}`;
+  const stack = resolveStack(ts.selected);
+  const stackNote = `\n\n技術棧(必須嚴格依此生成,不得替換):\n- 方案: ${ts.selected || 'fullstack-js'}\n- 前端: Vanilla JS\n- 後端: ${stack.label}\n- 資料庫: SQLite\n${ts.extraRequirement ? '- 額外要求(務必滿足): ' + ts.extraRequirement : ''}`;
   const baseUser = `spec.json:\n${JSON.stringify(spec, null, 2)}${stackNote}${tweakNote}${changeNote}${fixNote}${rvNote}`;
+  // 依技術棧選批(後端 + 前端 + 工程化)
+  const backend = (stack.lang === 'python') ? FASTAPI_BACKEND : EXPRESS_BACKEND;
+  const engineering = ENGINEERING[stack.lang === 'python' ? 'python' : 'fullstack-js'];
+  const batches = [...backend, ...FRONTEND_BATCHES, engineering];
   // 前端基準:若已有確認的 UI 預覽(.taskflow/ui-preview/*),採用之而非從 spec 重生成
   const uiDir = path.join(dir, '.taskflow', 'ui-preview');
   const hasUI = ['index.html', 'style.css', 'app.js'].every(f => fs.existsSync(path.join(uiDir, f)));
@@ -115,7 +170,7 @@ async function generateCode(dir, settings, inject) {
       files['public/app.js'] = stripFences(apiJs);
     }
     let frontendHtml = '';
-    for (const b of BATCHES) {
+    for (const b of batches) {
       if (hasUI && b.path && b.path.startsWith('public/')) continue;   // 前端三檔已採用預覽
       emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
