@@ -12,6 +12,7 @@
     "start": "electron .",
     "test": "node --test",
     "smoke": "electron smoke.cjs",
+    "smoke:llm": "electron smoke-llm.cjs",
     "dist": "electron-builder"
   },
   "devDependencies": {

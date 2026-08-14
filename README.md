@@ -51,6 +51,7 @@ npm install          # 首次
 npm start            # 啟動桌面應用
 npm test             # 單元測試(22 例)
 npm run smoke        # 真機冒煙驗證(無需 API key)
+npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
 ```
 
 瀏覽器演示模式(無 Electron,mock 流程):直接打開 `index.html`。
