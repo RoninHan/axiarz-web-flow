@@ -108,6 +108,40 @@ async function testRenderer() {
   win.destroy();
 }
 
+/* ---------- React 建置載入(若存在 build/) ---------- */
+async function testReactBuild() {
+  const entry = path.join(__dirname, 'build', 'index.html');
+  if (!fs.existsSync(entry)) { check('React 建置載入', true, '無 build/(未建置,跳過)'); return; }
+  const win = new BrowserWindow({ show: false, width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true } });
+  const errors = [];
+  win.webContents.on('console-message', (event, level, message) => {
+    const lvl = typeof level === 'number' ? level : (event && event.level);
+    const msg = (typeof message === 'string' && message) ? message : (event && event.message) || '';
+    const lvlNum = typeof lvl === 'number' ? lvl : (lvl === 'error' ? 3 : lvl === 'warning' ? 2 : 0);
+    if (lvlNum >= 3 && msg) errors.push(String(msg));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('React 載入逾時')), 15000);
+      win.webContents.once('did-finish-load', () => { clearTimeout(t); resolve(); });
+      win.webContents.once('did-fail-load', (_e, _c, d) => { clearTimeout(t); reject(new Error(d)); });
+      win.loadFile(entry);
+    });
+    check('React 建置載入 did-finish-load', true);
+    await new Promise((r) => setTimeout(r, 800));   // 等 React mount
+    const probe = await win.webContents.executeJavaScript(`(() => ({
+      rootChildren: document.getElementById('root') ? document.getElementById('root').children.length : 0,
+      hasStart: !!document.querySelector('.start-card'),
+    }))()`);
+    check('React 掛載(root 有內容)', probe.rootChildren > 0);
+    check('React StartScreen 渲染', probe.hasStart);
+    check('React 無 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
+  } catch (e) {
+    check('React 建置載入', false, e.message);
+  }
+  win.destroy();
+}
+
 /* ---------- ③ IPC 橋接端到端(preload → IPC → 服務) ---------- */
 function registerSmokeHandlers() {
   const { assessComplexity } = require('./services/complexity');
@@ -147,6 +181,7 @@ app.whenReady().then(async () => {
   testProject();
   testComplexity();
   await testRenderer();
+  await testReactBuild();
   registerSmokeHandlers();
   await testIpcBridge();
   const failed = results.filter(r => !r.ok).length;
