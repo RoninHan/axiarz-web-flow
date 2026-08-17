@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { runCommand } = require('./runner');
 const { callLLM, extractJSON, savePrompt } = require('./llm');
 
@@ -216,4 +217,55 @@ async function modifyDesign(projectDir, instruction, settings, context = {}, opt
   return { summary: planned.summary || '设计修改完成', operations, quality };
 }
 
-module.exports = { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, validateOperations, compileOperations, parseJSON };
+function readJSON(file, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+async function prepareCodegenContext(projectDir, context = {}, options = {}) {
+  const designDir = path.join(projectDir, '.taskflow', 'design');
+  const source = path.join(designDir, 'source.fig');
+  if (!fs.existsSync(source) || fs.statSync(source).size === 0) return null;
+  const runtime = resolveRuntime(options);
+  if (!runtime) throw new Error('存在 OpenPencil 设计稿，但本地 CLI 不可用，无法同步到代码生成');
+  const treeResult = await runCLI(runtime, ['tree', source, '--json', '--depth', '6'], context, { ...options, cwd: designDir, projectDir });
+  const tree = parseJSON(treeResult.output);
+  if (!tree) throw new Error('OpenPencil 节点树解析失败');
+  const quality = readJSON(path.join(designDir, 'quality-report.json'), {});
+  const changes = readJSON(path.join(designDir, 'changes.json'), []);
+  const designHash = crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex');
+  const payload = {
+    schemaVersion: 1,
+    preparedAt: new Date().toISOString(),
+    designHash,
+    design: '.taskflow/design/source.fig',
+    tree,
+    tokens: { colors: quality.colors || null, typography: quality.typography || null, spacing: quality.spacing || null },
+    quality: { info: quality.info || null, lint: quality.lint || null },
+    recentChanges: changes.slice(-10),
+  };
+  fs.writeFileSync(path.join(designDir, 'codegen-context.json'), JSON.stringify(payload, null, 2));
+  return payload;
+}
+
+function codegenPrompt(context) {
+  if (!context) return '';
+  const compact = JSON.stringify(context);
+  return `\n\n已确认的 OpenPencil 设计（这是前端视觉与结构的唯一基准，优先级高于旧 UI 预览）：\n${compact.slice(0, 24000)}\n要求：严格还原节点层级、文字、颜色、字号、间距、圆角和显隐状态；同时保留 spec 的业务功能与 API 契约。`;
+}
+
+function writeCodegenLock(projectDir, designContext, result = {}) {
+  if (!designContext) return null;
+  const lock = {
+    schemaVersion: 1,
+    designHash: designContext.designHash,
+    generatedAt: new Date().toISOString(),
+    written: result.written || [],
+    contract: result.contract || [],
+    rounds: result.rounds || 0,
+  };
+  const file = path.join(projectDir, '.taskflow', 'design', 'codegen-lock.json');
+  fs.writeFileSync(file, JSON.stringify(lock, null, 2));
+  return lock;
+}
+
+module.exports = { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateOperations, compileOperations, parseJSON };

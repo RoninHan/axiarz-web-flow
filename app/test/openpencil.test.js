@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, validateOperations } = require('../services/openpencil');
+const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateOperations } = require('../services/openpencil');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-'));
@@ -104,4 +104,31 @@ test('设计 Agent 备份、白名单写回、复检并保留历史', async () =
   assert.match(evalCode, /set_text/);
   assert.equal(fs.readdirSync(path.join(design, 'revisions')).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'changes.json'))).length, 1);
+});
+
+test('代码生成上下文包含设计哈希、节点、Token 与最近变更', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-codegen-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'FIG-V1');
+  fs.writeFileSync(path.join(design, 'quality-report.json'), JSON.stringify({ colors: { unique: ['#2563EB'] }, typography: { fonts: ['Inter'] }, lint: { errorCount: 0 } }));
+  fs.writeFileSync(path.join(design, 'changes.json'), JSON.stringify([{ instruction: '标题改为完成' }]));
+  const result = await prepareCodegenContext(project, {}, {
+    roots: [fx.root], nodeBin: fx.node,
+    runCommand: async () => ({ code: 0, output: '[{"id":"0:1","name":"完成","type":"TEXT"}]' }),
+  });
+  assert.equal(result.designHash.length, 64);
+  assert.equal(result.tree[0].name, '完成');
+  assert.deepEqual(result.tokens.colors.unique, ['#2563EB']);
+  assert.match(codegenPrompt(result), /唯一基准/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'codegen-context.json'))).designHash, result.designHash);
+});
+
+test('代码生成锁记录实际使用的设计版本', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-lock-'));
+  fs.mkdirSync(path.join(project, '.taskflow', 'design'), { recursive: true });
+  const lock = writeCodegenLock(project, { designHash: 'abc' }, { written: ['public/index.html'], contract: [], rounds: 1 });
+  assert.equal(lock.designHash, 'abc');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project, '.taskflow', 'design', 'codegen-lock.json'))).written, ['public/index.html']);
 });

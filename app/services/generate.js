@@ -5,6 +5,7 @@ const { stripFences } = require('./jsonutil');
 const { contractCheck } = require('./contract');
 const { resolveStack } = require('./stacks');
 const project = require('./project');
+const openpencil = require('./openpencil');
 
 // ============ 前端批次(兩棧共用;方案 A 有 UI 預覽時改用) ============
 const FRONTEND_BATCHES = [
@@ -147,7 +148,12 @@ async function generateCode(dir, settings, inject, context) {
   const ts = spec.techStack || {};
   const stack = resolveStack(ts.selected);
   const stackNote = `\n\n技術棧(必須嚴格依此生成,不得替換):\n- 方案: ${ts.selected || 'fullstack-js'}\n- 前端: Vanilla JS\n- 後端: ${stack.label}\n- 資料庫: SQLite\n${ts.extraRequirement ? '- 額外要求(務必滿足): ' + ts.extraRequirement : ''}`;
-  const baseUser = `spec.json:\n${JSON.stringify(spec, null, 2)}${stackNote}${tweakNote}${changeNote}${fixNote}${rvNote}`;
+  const designContext = await openpencil.prepareCodegenContext(dir, context).catch((error) => {
+    emitProgress(`OpenPencil 设计同步失败：${error.message}`);
+    throw error;
+  });
+  const designNote = openpencil.codegenPrompt(designContext);
+  const baseUser = `spec.json:\n${JSON.stringify(spec, null, 2)}${stackNote}${designNote}${tweakNote}${changeNote}${fixNote}${rvNote}`;
   // 依技術棧選批(後端 + 前端 + 工程化)
   const backend = (stack.lang === 'python') ? FASTAPI_BACKEND : EXPRESS_BACKEND;
   const engineering = ENGINEERING[stack.lang === 'python' ? 'python' : 'fullstack-js'];
@@ -155,13 +161,14 @@ async function generateCode(dir, settings, inject, context) {
   // 前端基準:若已有確認的 UI 預覽(.taskflow/ui-preview/*),採用之而非從 spec 重生成
   const uiDir = path.join(dir, '.taskflow', 'ui-preview');
   const hasUI = ['index.html', 'style.css', 'app.js'].every(f => fs.existsSync(path.join(uiDir, f)));
+  const reusePreview = hasUI && !designContext;
   for (rounds = 1; rounds <= MAX_ROUNDS; rounds++) {
     const user = rounds === 1
       ? baseUser
       : `${baseUser}\n\n上次生成缺失以下項目,請補齊:\n${contract.map(i=>'- ' + i).join('\n')}`;
     const files = {};
     // 前端:採用已確認的 UI 預覽(index.html/style.css 直接複製,app.js 由 LLM 接真實 API)
-    if (hasUI) {
+    if (reusePreview) {
       files['public/index.html'] = fs.readFileSync(path.join(uiDir, 'index.html'), 'utf8');
       files['public/style.css'] = fs.readFileSync(path.join(uiDir, 'style.css'), 'utf8');
       emitProgress('生成前端 JS(接 API)');
@@ -171,7 +178,7 @@ async function generateCode(dir, settings, inject, context) {
     }
     let frontendHtml = '';
     for (const b of batches) {
-      if (hasUI && b.path && b.path.startsWith('public/')) continue;   // 前端三檔已採用預覽
+      if (reusePreview && b.path && b.path.startsWith('public/')) continue;   // 没有 OpenPencil 设计时采用旧预览
       emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
       const out = await callLLM({ system: b.system, user: user2 }, settings, context);
@@ -198,7 +205,9 @@ async function generateCode(dir, settings, inject, context) {
     contract = contractCheck(dir, spec);
     if (!contract.length) break;
   }
-  return { written, contract, rounds };
+  const result = { written, contract, rounds, designHash: designContext && designContext.designHash };
+  openpencil.writeCodegenLock(dir, designContext, result);
+  return result;
 }
 
 module.exports = { generateCode };

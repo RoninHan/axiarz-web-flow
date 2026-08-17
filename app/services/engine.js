@@ -7,6 +7,7 @@ const { generateTests: promptTests, reviewCode: promptReview } = require('./llm'
 const { startPi, ensureAgentDir, piRuntime } = require('./pi-rpc');
 const { readSettings } = require('./settings');
 const project = require('./project');
+const openpencil = require('./openpencil');
 
 // 引擎抽象層:自建 prompt(promptEngine)vs pi RPC 子進程(piEngine)
 // settings.engine: 'auto'(預設,依任務路由)| 'prompt' | 'pi'
@@ -71,18 +72,22 @@ async function generateCode(dir, context = {}) {
   const spec = project.readSpec(dir);
   if (!spec) throw new Error('缺少 .taskflow/spec.json — 請先完成規格確認');
   const MAX_ROUNDS = 3;
+  const designContext = await openpencil.prepareCodegenContext(dir, context);
+  const designNote = openpencil.codegenPrompt(designContext);
   let contract = [];
   let rounds = 0;
   for (rounds = 1; rounds <= MAX_ROUNDS; rounds++) {
     const prompt = rounds === 1
-      ? CODE_PROMPT(spec)
-      : CODE_PROMPT(spec) + `\n\n上次生成缺失以下項目,請在現有代碼上補齊(不要重寫全部):\n${contract.map(i => '- ' + i).join('\n')}`;
+      ? CODE_PROMPT(spec) + designNote
+      : CODE_PROMPT(spec) + designNote + `\n\n上次生成缺失以下項目,請在現有代碼上補齊(不要重寫全部):\n${contract.map(i => '- ' + i).join('\n')}`;
     const pi = spawnPi(dir, context);
     try { await pi.prompt(prompt); } finally { pi.dispose(); }
     contract = contractCheck(dir, spec);
     if (!contract.length) break;
   }
-  return { written: project.tree(dir), contract, rounds };
+  const result = { written: project.tree(dir), contract, rounds, designHash: designContext && designContext.designHash };
+  openpencil.writeCodegenLock(dir, designContext, result);
+  return result;
 }
 
 async function generateTests(dir, spec, context = {}) {

@@ -35,6 +35,7 @@
 - OpenPencil 0.14.0 作為獨立打包資源鎖定，復用 Node 22.19 子進程；以最小文件 API 兼容層處理上游 CLI 的 Bun 調用，不載入主進程。
 - OpenPencil 設計轉換後自動執行 info、lint、顏色、字體與間距分析，保存結構化質量報告並導出 PNG；UI 確認頁展示節點、錯誤、警告、字體數與設計預覽。
 - UI 確認階段的 Agent 對話支持 OpenPencil 增量修改：LLM 只規劃 set_text/fill/font_size/corner_radius/opacity/visible 白名單操作，服務端校驗節點 ID、類型和值域後編譯為固定 Plugin API 腳本。
+- AI Coding 接入 OpenPencil Design-to-Code 上下文：生成前抽取節點樹、顏色/字體/間距、Lint 與最近變更；存在設計稿時不再直接複製舊 UI 預覽，並以 SHA-256 `codegen-lock.json` 記錄實際使用的設計版本。
 - 設計修改前自動備份 `.taskflow/design/revisions/`，最近 50 次操作保存到 `changes.json`；寫回後重新執行質量分析並刷新預覽。
 
 ### 修復
@@ -57,7 +58,7 @@
 ### 工程
 - `start`、`dist` 自動建置/驗證 React 渲染器；CI 加入 typecheck、Vite build 與 Electron smoke。
 - 冒煙測試缺少 `build/index.html` 時改為失敗，不再靜默跳過。
-- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離、LLM 可觀測性與 OpenPencil 適配/質量分析/安全修改回歸測試，單元測試增至 82 項、桌面冒煙維持 26 項。
+- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離、LLM 可觀測性與 OpenPencil 適配/質量分析/安全修改/Design-to-Code 回歸測試，單元測試增至 84 項、桌面冒煙維持 26 項。
 
 ## [0.1.0] - 2026-08-14
 
