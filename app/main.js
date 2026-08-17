@@ -353,6 +353,15 @@ ipcMain.handle('openpencil:analyze', async (_e, dir) => {
     }, { resourcesPath: process.resourcesPath });
   } catch (error) { return { error: error.message }; }
 });
+ipcMain.handle('openpencil:modify', async (_e, { dir, instruction }) => {
+  try {
+    if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'tool_execution_start', toolName: 'OpenPencil Design Agent' });
+    return await openpencil.modifyDesign(dir, instruction, undefined, {
+      dir, stageId: 3,
+      onOutput: (text) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'llm_output', operation: 'OpenPencil Agent', text: String(text).slice(0, 4000), truncated: String(text).length > 4000 }); },
+    }, { resourcesPath: process.resourcesPath });
+  } catch (error) { return { error: error.message }; }
+});
 ipcMain.handle('change:save', (_e, { dir, list }) => { project.saveChangeRequests(dir, list); });
 ipcMain.handle('change:read', (_e, dir) => project.readChangeRequests(dir));
 ipcMain.handle('json:save', (_e, { dir, name, data }) => { project.saveJson(dir, name, data); });

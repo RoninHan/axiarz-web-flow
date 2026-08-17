@@ -4,11 +4,10 @@ import { usePipeline } from '../../store';
 
 // Phase 0:只展示真實生成頁面；元素級微調在完成安全、可回驗的編輯鏈路前暫時下線。
 export default function UIConfirmStage() {
-  const { uiPreviewUrl, currentProject, showToast } = usePipeline();
+  const { uiPreviewUrl, currentProject, showToast, designQuality, setDesignQuality } = usePipeline();
   const [openPencil, setOpenPencil] = useState<{ available: boolean; version: string | null; error: string | null } | null>(null);
   const [importing, setImporting] = useState(false);
   const [designPath, setDesignPath] = useState('');
-  const [quality, setQuality] = useState<{ previewDataUrl: string; info: { pages?: number; totalNodes?: number; fonts?: string[] } | null; lint: { errorCount?: number; warningCount?: number; infoCount?: number } | null } | null>(null);
   useEffect(() => {
     const tf = getTaskflow();
     if (!tf) return;
@@ -22,7 +21,7 @@ export default function UIConfirmStage() {
       const result = await tfCall(() => tf.importOpenPencilDesign(currentProject));
       setDesignPath(result.path);
       const report = await tfCall(() => tf.analyzeOpenPencilDesign(currentProject));
-      setQuality(report);
+      setDesignQuality(report);
       showToast(`OpenPencil 设计已生成并检查：${result.path}`);
     } catch (error) { showToast(error instanceof Error ? error.message : String(error)); }
     finally { setImporting(false); }
@@ -53,12 +52,12 @@ export default function UIConfirmStage() {
           </span>
           <p className="muted">把当前 HTML/CSS 预览转换为可编辑的 .fig 节点树，并检查设计结构、颜色、字体与间距；不会修改业务代码。</p>
           {designPath && <code>{designPath}</code>}
-          {quality && <div className="design-metrics">
-            <span>页面 <b>{quality.info?.pages ?? 0}</b></span>
-            <span>节点 <b>{quality.info?.totalNodes ?? 0}</b></span>
-            <span className={(quality.lint?.errorCount || 0) > 0 ? 'bad' : ''}>错误 <b>{quality.lint?.errorCount ?? 0}</b></span>
-            <span>警告 <b>{quality.lint?.warningCount ?? 0}</b></span>
-            <span>字体 <b>{quality.info?.fonts?.length ?? 0}</b></span>
+          {designQuality && <div className="design-metrics">
+            <span>页面 <b>{designQuality.info?.pages ?? 0}</b></span>
+            <span>节点 <b>{designQuality.info?.totalNodes ?? 0}</b></span>
+            <span className={(designQuality.lint?.errorCount || 0) > 0 ? 'bad' : ''}>错误 <b>{designQuality.lint?.errorCount ?? 0}</b></span>
+            <span>警告 <b>{designQuality.lint?.warningCount ?? 0}</b></span>
+            <span>字体 <b>{designQuality.info?.fonts?.length ?? 0}</b></span>
           </div>}
           {!openPencil?.available && openPencil?.error && <small className="muted">{openPencil.error}</small>}
         </div>
@@ -66,8 +65,8 @@ export default function UIConfirmStage() {
           {importing ? '正在生成并检查…' : designPath ? '重新生成并检查' : '生成并检查设计'}
         </button>
       </div>
-      {quality?.previewDataUrl && <div className="design-preview"><img src={quality.previewDataUrl} alt="OpenPencil 设计预览" /></div>}
-      <div className="hint muted">当前仅确认真实渲染结果；修改请通过右侧指令提交后重跑 AI Coding。</div>
+      {designQuality?.previewDataUrl && <div className="design-preview"><img src={designQuality.previewDataUrl} alt="OpenPencil 设计预览" /></div>}
+      <div className="hint muted">右侧指令在本阶段会修改 OpenPencil 设计并刷新下方预览；上方 HTML 仍是原始生成结果。设计到 AI Coding 同步将在下一阶段接入。</div>
     </div>
   );
 }

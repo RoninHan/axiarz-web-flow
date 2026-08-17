@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveRuntime, status, importPreview, analyzeDesign } = require('../services/openpencil');
+const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, validateOperations } = require('../services/openpencil');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-'));
@@ -71,4 +71,37 @@ test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
   assert.equal(report.lint.warningCount, 2);
   assert.equal(fs.readFileSync(path.join(design, 'preview.png'), 'utf8'), 'PNG');
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'quality-report.json'))).lint.errorCount, 0);
+});
+
+test('设计 Agent 拒绝任意操作、未知节点与越界值', () => {
+  const nodes = [{ id: '0:1', type: 'TEXT', name: 'Title' }];
+  assert.throws(() => validateOperations([{ op: 'eval', nodeId: '0:1', value: 'process.exit()' }], nodes), /不支持/);
+  assert.throws(() => validateOperations([{ op: 'set_text', nodeId: '9:9', value: 'x' }], nodes), /不存在/);
+  assert.throws(() => validateOperations([{ op: 'set_font_size', nodeId: '0:1', value: 999 }], nodes), /范围/);
+});
+
+test('设计 Agent 备份、白名单写回、复检并保留历史', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-agent-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'ORIGINAL');
+  let evalCode = '';
+  const runCommand = async ({ args }) => {
+    const command = args[1];
+    if (command === 'tree') return { code: 0, output: '[{"id":"0:1","name":"Title","type":"TEXT"}]' };
+    if (command === 'eval') { evalCode = args[args.indexOf('--code') + 1]; return { code: 0, output: '{"changed":1}' }; }
+    if (command === 'export') { fs.writeFileSync(args[args.indexOf('--output') + 1], 'PNG'); return { code: 0, output: '' }; }
+    if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":1}' };
+    if (command === 'lint') return { code: 0, output: '{"errorCount":0,"warningCount":0,"messages":[]}' };
+    return { code: 0, output: '{}' };
+  };
+  const result = await modifyDesign(project, '标题改为完成', null, {}, {
+    roots: [fx.root], nodeBin: fx.node, runCommand,
+    planOperations: async () => ({ summary: '更新标题', operations: [{ op: 'set_text', nodeId: '0:1', value: '完成' }] }),
+  });
+  assert.equal(result.summary, '更新标题');
+  assert.match(evalCode, /set_text/);
+  assert.equal(fs.readdirSync(path.join(design, 'revisions')).length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'changes.json'))).length, 1);
 });

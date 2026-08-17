@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runCommand } = require('./runner');
+const { callLLM, extractJSON, savePrompt } = require('./llm');
 
 function resolveRuntime(options = {}) {
   const env = options.env || process.env;
@@ -123,4 +124,96 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
   return { ...report, previewDataUrl: `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` };
 }
 
-module.exports = { resolveRuntime, status, importPreview, analyzeDesign, parseJSON };
+function flattenTree(nodes, out = []) {
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    out.push({ id: node.id, name: node.name, type: node.type });
+    flattenTree(node.children, out);
+  }
+  return out;
+}
+
+function validateOperations(operations, nodes) {
+  const allowed = new Set(['set_text', 'set_fill', 'set_font_size', 'set_corner_radius', 'set_opacity', 'set_visible']);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  if (!Array.isArray(operations) || operations.length === 0 || operations.length > 20) throw new Error('设计 Agent 必须产生 1–20 个操作');
+  return operations.map((operation) => {
+    if (!operation || !allowed.has(operation.op)) throw new Error(`不支持的设计操作：${operation && operation.op}`);
+    if (!byId.has(operation.nodeId)) throw new Error(`设计节点不存在：${operation.nodeId}`);
+    const node = byId.get(operation.nodeId);
+    if (operation.op === 'set_text') {
+      if (node.type !== 'TEXT') throw new Error(`set_text 只能用于 TEXT：${operation.nodeId}`);
+      if (typeof operation.value !== 'string' || operation.value.length > 500) throw new Error('文字必须是 500 字以内字符串');
+    } else if (operation.op === 'set_fill') {
+      if (typeof operation.value !== 'string' || !/^#[0-9a-f]{6}$/i.test(operation.value)) throw new Error('颜色必须是 #RRGGBB');
+    } else if (operation.op === 'set_visible') {
+      if (typeof operation.value !== 'boolean') throw new Error('visible 必须是布尔值');
+    } else {
+      if (typeof operation.value !== 'number' || !Number.isFinite(operation.value)) throw new Error(`${operation.op} 必须是数字`);
+      if (operation.op === 'set_font_size' && (node.type !== 'TEXT' || operation.value < 8 || operation.value > 200)) throw new Error('字号仅适用于 TEXT，范围 8–200');
+      if (operation.op === 'set_corner_radius' && (operation.value < 0 || operation.value > 200)) throw new Error('圆角范围 0–200');
+      if (operation.op === 'set_opacity' && (operation.value < 0 || operation.value > 1)) throw new Error('透明度范围 0–1');
+    }
+    return { op: operation.op, nodeId: operation.nodeId, value: operation.value };
+  });
+}
+
+function compileOperations(operations) {
+  return `const operations=${JSON.stringify(operations)};
+const changed=[];
+for (const operation of operations) {
+  const node=figma.getNodeById(operation.nodeId);
+  if (!node) throw new Error('node not found: '+operation.nodeId);
+  if (operation.op==='set_text') node.characters=operation.value;
+  else if (operation.op==='set_visible') node.visible=operation.value;
+  else if (operation.op==='set_opacity') node.opacity=operation.value;
+  else if (operation.op==='set_font_size') node.fontSize=operation.value;
+  else if (operation.op==='set_corner_radius') node.cornerRadius=operation.value;
+  else if (operation.op==='set_fill') {
+    const hex=operation.value.slice(1);
+    node.fills=[{type:'SOLID',color:{r:parseInt(hex.slice(0,2),16)/255,g:parseInt(hex.slice(2,4),16)/255,b:parseInt(hex.slice(4,6),16)/255},opacity:1,visible:true}];
+  }
+  changed.push({nodeId:operation.nodeId,op:operation.op});
+}
+return {changed};`;
+}
+
+async function planDesignOperations(instruction, tree, settings, context = {}) {
+  const system = `你是 OpenPencil 设计修改规划器。根据节点树与用户要求，只输出 JSON：{"summary":"中文摘要","operations":[{"op":"set_text|set_fill|set_font_size|set_corner_radius|set_opacity|set_visible","nodeId":"现有节点 ID","value":"对应值"}]}。
+规则：只能使用节点树中存在的 ID；set_text/set_font_size 仅用于 TEXT；颜色必须 #RRGGBB；透明度 0–1；最多 20 个操作；无法安全完成时 operations 为空并在 summary 说明。`;
+  const user = `节点树：\n${JSON.stringify(tree, null, 2)}\n\n修改要求：\n${instruction}`;
+  savePrompt(context, 'openpencil-design-agent', system, user);
+  const text = await callLLM({ system, user }, settings, { ...context, operation: 'OpenPencil 设计 JSON' });
+  return extractJSON(text);
+}
+
+async function modifyDesign(projectDir, instruction, settings, context = {}, options = {}) {
+  if (!instruction || !instruction.trim()) throw new Error('请输入设计修改要求');
+  const runtime = resolveRuntime(options);
+  if (!runtime) throw new Error('OpenPencil CLI 不可用');
+  const designDir = path.join(projectDir, '.taskflow', 'design');
+  const source = path.join(designDir, 'source.fig');
+  if (!fs.existsSync(source) || fs.statSync(source).size === 0) throw new Error('请先在 UI 确认页生成 OpenPencil 可编辑设计');
+  const common = { ...options, cwd: designDir, projectDir };
+  const treeResult = await runCLI(runtime, ['tree', source, '--json'], context, common);
+  const tree = parseJSON(treeResult.output);
+  const nodes = flattenTree(tree);
+  const planned = options.planOperations
+    ? await options.planOperations(instruction, tree)
+    : await planDesignOperations(instruction, tree, settings, context);
+  const operations = validateOperations(planned.operations, nodes);
+  const revisionDir = path.join(designDir, 'revisions');
+  fs.mkdirSync(revisionDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backup = path.join(revisionDir, `${stamp}-before.fig`);
+  fs.copyFileSync(source, backup);
+  await runCLI(runtime, ['eval', source, '--code', compileOperations(operations), '--write', '--json'], context, common);
+  const quality = await analyzeDesign(projectDir, context, options);
+  const historyPath = path.join(designDir, 'changes.json');
+  let history = [];
+  try { history = JSON.parse(fs.readFileSync(historyPath, 'utf8')); } catch {}
+  history.push({ at: new Date().toISOString(), instruction, summary: planned.summary || '', operations, backup: path.relative(projectDir, backup) });
+  fs.writeFileSync(historyPath, JSON.stringify(history.slice(-50), null, 2));
+  return { summary: planned.summary || '设计修改完成', operations, quality };
+}
+
+module.exports = { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, validateOperations, compileOperations, parseJSON };

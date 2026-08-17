@@ -54,7 +54,7 @@
 cd app
 npm install          # 首次
 npm start            # 先建置 React 渲染器，再啟動桌面應用
-npm test             # 單元測試(80 例)
+npm test             # 單元測試(82 例)
 npm run verify       # typecheck + 單元測試 + React 生產建置
 npm run smoke        # 真機冒煙驗證(26 例,無需 API key)
 npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
@@ -114,6 +114,7 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 17 LLM 可觀測性與規格恢復已完成:Agent 對話顯示 Prompt、模型、耗時、輸出、finish reason、token 與錯誤；Prompt 和非法原始響應分別保存至 `.taskflow/prompts/`、`.taskflow/llm-failures/`，規格 JSON 失敗自動修復一次。DeepSeek V4 結構化生成關閉 thinking，避免推理 token 截斷輸出。
 - Phase 18 OpenPencil CLI 集成已完成:內置鎖定 `@open-pencil/cli 0.14.0`，復用獨立 Node 22 運行時，UI 確認可將 HTML/CSS 預覽轉為 `.taskflow/design/source.fig` 與 manifest；CLI 子進程隔離 LLM 金鑰並限制設計根目錄。MCP 設計 Agent 尚未接入。
 - Phase 19 OpenPencil 設計質量門禁已完成:生成 `.fig` 後自動分析頁面/節點、顏色、字體、間距與 Lint，輸出 `.taskflow/design/quality-report.json` 和 `preview.png`，UI 顯示錯誤/警告與設計預覽。當前為可見的人工確認門禁，尚未自動修復設計問題。
+- Phase 20 OpenPencil Design Agent 已完成:UI 確認階段的右側對話會將自然語言要求規劃為白名單節點操作，校驗節點/類型/值域後由固定 Figma Plugin API 腳本寫回 `.fig`；每次修改前保留 revision，之後自動復檢並保存最近 50 次變更。未執行模型生成的任意 JavaScript。
 - pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。

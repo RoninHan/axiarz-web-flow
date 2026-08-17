@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getTaskflow, tfCall, type WorkflowCommand, type WorkflowSnapshot } from './bridge';
+import { getTaskflow, tfCall, type DesignQuality, type WorkflowCommand, type WorkflowSnapshot } from './bridge';
 import {
   MOCK_APIS, MOCK_DEPLOYS, MOCK_FEATURES, MOCK_FILES, MOCK_FINDINGS, MOCK_MODELS, MOCK_STACKS, MOCK_TESTS,
   type SpecApi, type SpecFeature, type SpecModel, type StackOpt, type DeployOpt,
@@ -104,6 +104,7 @@ interface PipelineStore {
   uiPreviewUrl: string | null;
   uiTweaks: Tweak[];
   uiElem: UiElem | null;
+  designQuality: DesignQuality | null;
   // code
   curFile: string;
   fileContents: Record<string, string>;
@@ -158,6 +159,7 @@ interface PipelineStore {
   setUiElem: (e: UiElem | null) => void;
   applyTweak: (t: Tweak) => void;
   resetTweak: () => void;
+  setDesignQuality: (quality: DesignQuality | null) => void;
   selectFile: (f: string) => void;
   setTestReal: (t: TestResult | null) => void;
   setFindings: (f: Finding[] | null) => void;
@@ -202,6 +204,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   uiPreviewUrl: null,
   uiTweaks: [],
   uiElem: null,
+  designQuality: null,
   curFile: 'server.js',
   fileContents: {},
   testReal: null,
@@ -321,6 +324,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
       deployCi: false,
       uiTweaks: [],
       uiElem: null,
+      designQuality: null,
       uiPreviewUrl: null,
       curFile: 'server.js',
       fileContents: {},
@@ -629,6 +633,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   setUiElem: (e) => set({ uiElem: e }),
   applyTweak: (t) => set({ uiTweaks: [...get().uiTweaks.filter((x) => x.sel !== t.sel), t] }),
   resetTweak: () => { const e = get().uiElem; if (e) set({ uiTweaks: get().uiTweaks.filter((x) => x.sel !== e.sel) }); },
+  setDesignQuality: (quality) => set({ designQuality: quality }),
   selectFile: (f) => set({ curFile: f }),
   setTestReal: (t) => set({ testReal: t }),
   setFindings: (f) => set({ realFindings: f }),
@@ -641,6 +646,16 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     const dir = get().currentProject;
     if (!tf || !dir) {
       setTimeout(() => get().chatAI('已收到:「' + text + '」— 目前為演示模式，不會修改真實文件。'), 400);
+      return;
+    }
+    if (get().activeStage === 3) {
+      get().chatAI('正在由 OpenPencil Design Agent 分析节点并执行安全修改…');
+      tfCall(() => tf.modifyOpenPencilDesign(dir, text.trim()))
+        .then((result) => {
+          set({ designQuality: result.quality });
+          get().chatAI(`${result.summary}（已执行 ${result.operations.length} 个白名单操作，并重新完成设计质量检查）`);
+        })
+        .catch((e) => get().chatAI('设计修改失败：' + ((e as Error).message || e)));
       return;
     }
     const next = [...get().changeRequests, text.trim()];
