@@ -190,9 +190,11 @@ async function testReactBuild() {
 function registerSmokeHandlers() {
   const { assessComplexity } = require('./services/complexity');
   const { getUsage, resetUsage } = require('./services/llm');
+  const openpencil = require('./services/openpencil');
   ipcMain.handle('complexity:assess', (_e, { spec }) => assessComplexity(spec));
   ipcMain.handle('usage:get', () => getUsage());
   ipcMain.handle('usage:reset', () => resetUsage());
+  ipcMain.handle('openpencil:status', () => openpencil.status({ resourcesPath: process.resourcesPath }));
   ipcMain.handle('settings:get', () => ({}));
   ipcMain.handle('settings:set', () => {});
   ipcMain.handle('webview-preload', () => path.join(__dirname, 'webview-preload.js'));
@@ -217,6 +219,8 @@ async function testIpcBridge() {
     check('IPC assessComplexity 端到端→S', r && r.tier === 'S', r && r.tier);
     const u = await win.webContents.executeJavaScript(`window.taskflow.getUsage()`);
     check('IPC getUsage 端到端', u && typeof u.promptTokens === 'number');
+    const op = await win.webContents.executeJavaScript(`window.taskflow.getOpenPencilStatus()`);
+    check('IPC OpenPencil CLI 端到端', op && op.available && op.version === '0.14.0', JSON.stringify(op));
     await win.webContents.executeJavaScript(`window.__pipeline.getState().openProject('/tmp/tf-real-empty'); true;`);
     await new Promise((resolve) => setTimeout(resolve, 250));
     await win.webContents.executeJavaScript(`window.__pipeline.getState().selectStage(2); true;`);

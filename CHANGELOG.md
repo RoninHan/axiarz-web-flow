@@ -31,6 +31,8 @@
 - pi 運行時按 `TASKFLOW_PI_BIN`、應用 `resources/pi-runtime`、系統 PATH 的順序發現，並使用獨立 lockfile 保證可重現。
 - Agent 對話新增 LLM 請求、Prompt、原始輸出、耗時、finish reason、token、解析錯誤與 API 錯誤日誌；Prompt 與非法響應在專案 `.taskflow/` 留檔。
 - 規格 JSON 解析失敗時自動發起一次修復；提供 `smoke:spec` 使用桌面已保存配置驗證真實規格生成且不輸出 API key。
+- UI 確認新增 OpenPencil 設計層：檢測內置 CLI，將已生成 HTML/CSS 轉為可編輯 `.fig` 節點樹，並保存版本與來源 manifest。
+- OpenPencil 0.14.0 作為獨立打包資源鎖定，復用 Node 22.19 子進程；以最小文件 API 兼容層處理上游 CLI 的 Bun 調用，不載入主進程。
 
 ### 修復
 - 桌面新項目不再展示功能、模型、API 與代碼 Mock；規格生成期間改為 Skeleton，無真實規格時顯示明確空狀態，瀏覽器演示模式仍保留示例數據。
@@ -52,7 +54,7 @@
 ### 工程
 - `start`、`dist` 自動建置/驗證 React 渲染器；CI 加入 typecheck、Vite build 與 Electron smoke。
 - 冒煙測試缺少 `build/index.html` 時改為失敗，不再靜默跳過。
-- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離與 LLM 可觀測性回歸測試，單元測試增至 76 項、桌面冒煙維持 25 項。
+- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離、LLM 可觀測性與 OpenPencil 適配回歸測試，單元測試增至 79 項、桌面冒煙增至 26 項。
 
 ## [0.1.0] - 2026-08-14
 

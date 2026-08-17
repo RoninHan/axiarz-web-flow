@@ -15,13 +15,14 @@
     "smoke": "electron smoke.cjs",
     "smoke:llm": "electron smoke-llm.cjs",
     "smoke:spec": "electron smoke-spec.cjs",
-    "predist": "npm run verify && npm run vendor:pi",
+    "predist": "npm run verify && npm run vendor:pi && npm run vendor:openpencil",
     "dist": "electron-builder",
     "dev:web": "vite",
     "build:web": "vite build",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm test && npm run build:web",
-    "vendor:pi": "npm install --prefix resources/pi-runtime --omit=dev --no-audit --no-fund"
+    "vendor:pi": "npm install --prefix resources/pi-runtime --omit=dev --no-audit --no-fund",
+    "vendor:openpencil": "npm install --prefix resources/openpencil-runtime --omit=dev --no-audit --no-fund"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",
@@ -48,7 +49,21 @@
       {
         "from": "resources/pi-runtime",
         "to": "pi-runtime",
-        "filter": ["package.json", "package-lock.json", "node_modules/**/*"]
+        "filter": [
+          "package.json",
+          "package-lock.json",
+          "node_modules/**/*"
+        ]
+      },
+      {
+        "from": "resources/openpencil-runtime",
+        "to": "openpencil-runtime",
+        "filter": [
+          "package.json",
+          "package-lock.json",
+          "openpencil-runner.cjs",
+          "node_modules/**/*"
+        ]
       }
     ],
     "mac": {
