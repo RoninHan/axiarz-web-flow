@@ -187,9 +187,9 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   rawSpec: null,
 
   specTab: 'features',
-  features: MOCK_FEATURES.map((f) => ({ ...f })),
-  models: MOCK_MODELS.map((m) => ({ ...m, fields: m.fields.map((f) => ({ ...f })) })),
-  apis: MOCK_APIS.map((a) => ({ ...a })),
+  features: [],
+  models: [],
+  apis: [],
   stacks: MOCK_STACKS.map((s) => ({ ...s })),
   stackSel: 'fullstack-js',
   stackExtra: '',
@@ -203,7 +203,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   uiTweaks: [],
   uiElem: null,
   curFile: 'server.js',
-  fileContents: { ...MOCK_FILES },
+  fileContents: {},
   testReal: null,
   contractTest: null,
   realFindings: null,
@@ -220,12 +220,19 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   selectStage: (id) => set({ activeStage: id }),
 
   openProject: (path) => {
+    const demoMode = !getTaskflow();
     get().resetPipeline();
     get().invalidate();
     set({
       currentProject: path,
       projects: [path, ...get().projects.filter((p) => p !== path)].slice(0, 5),
       stages: get().stages.map((s) => ({ ...s, status: s.id === 1 ? 'review' : 'idle' })),
+      ...(demoMode ? {
+        features: MOCK_FEATURES.map((f) => ({ ...f })),
+        models: MOCK_MODELS.map((m) => ({ ...m, fields: m.fields.map((f) => ({ ...f })) })),
+        apis: MOCK_APIS.map((a) => ({ ...a })),
+        fileContents: { ...MOCK_FILES },
+      } : {}),
     });
     // 桌面:嘗試恢復續跑狀態
     if (getTaskflow()) setTimeout(() => get().restoreState(), 150);
@@ -278,6 +285,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
         tfCall(() => tf.readChanges(dir)),
         tfCall(() => tf.getWorkflow(dir, true)),
       ]);
+      if (dir !== get().currentProject) return;
       const st = r as { activeStage?: number; statuses?: Record<string, string>; reqText?: string; chat?: { who: string; text: string }[]; contractIssues?: string[] };
       if (spec) get().hydrateSpec(spec);
       set({
@@ -300,16 +308,22 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
       complexityInfo: null,
       rawSpec: null,
       specTab: 'features',
-      features: MOCK_FEATURES.map((f) => ({ ...f })),
-      models: MOCK_MODELS.map((m) => ({ ...m, fields: m.fields.map((f) => ({ ...f })) })),
-      apis: MOCK_APIS.map((a) => ({ ...a })),
+      features: [],
+      models: [],
+      apis: [],
+      stacks: MOCK_STACKS.map((s) => ({ ...s })),
       stackSel: 'fullstack-js',
+      stackExtra: '',
+      stackCustom: { frontend: '', backend: '', db: '', auth: '' },
+      deploys: MOCK_DEPLOYS.map((d) => ({ ...d })),
       deploySel: 'local',
+      deployEnv: '',
+      deployCi: false,
       uiTweaks: [],
       uiElem: null,
       uiPreviewUrl: null,
       curFile: 'server.js',
-      fileContents: { ...MOCK_FILES },
+      fileContents: {},
       testReal: null,
       contractTest: null,
       realFindings: null,

@@ -155,6 +155,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .contract-row.ok { color: var(--green); }
 .contract-row.fail { color: var(--red); }
 .contract-row code { color: inherit; }
+.spec-loading { padding-top: 24px; }
+.skeleton-row { display: grid; grid-template-columns: 140px 1fr 180px; gap: 18px; padding: 14px 16px; border-top: 1px solid var(--border); }
+.skeleton-row span { display: block; height: 18px; border-radius: 6px; background: linear-gradient(90deg, #eef1f6 25%, #f8f9fb 50%, #eef1f6 75%); background-size: 200% 100%; animation: skeleton-pulse 1.4s infinite; }
+@keyframes skeleton-pulse { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
 /* review */
 .review-header { font-size: 12.5px; margin-bottom: 10px; }

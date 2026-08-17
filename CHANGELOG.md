@@ -31,6 +31,8 @@
 - pi 運行時按 `TASKFLOW_PI_BIN`、應用 `resources/pi-runtime`、系統 PATH 的順序發現，並使用獨立 lockfile 保證可重現。
 
 ### 修復
+- 桌面新項目不再展示功能、模型、API 與代碼 Mock；規格生成期間改為 Skeleton，無真實規格時顯示明確空狀態，瀏覽器演示模式仍保留示例數據。
+- 項目恢復結果增加當前目錄校驗，避免快速切換項目時舊規格覆蓋新項目。
 - 預覽啟動不再因普通 `error` 文本誤判失敗，HTTP 就緒探測增加單次結算保護；應用退出時顯式停止預覽。
 - Workflow 與契約歷史原子寫入改用唯一臨時文件，避免同進程並發覆蓋；HTTP/預覽具名容器增加退出兜底清理。
 - Job Manager 限制已結束歷史數量且保留運行中工作；Windows 容器命令不再經過 shell。
@@ -47,7 +49,7 @@
 ### 工程
 - `start`、`dist` 自動建置/驗證 React 渲染器；CI 加入 typecheck、Vite build 與 Electron smoke。
 - 冒煙測試缺少 `build/index.html` 時改為失敗，不再靜默跳過。
-- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime 與收口回歸測試，單元測試增至 74 項、桌面冒煙增至 23 項。
+- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口與 Mock 隔離回歸測試，單元測試維持 74 項、桌面冒煙增至 25 項。
 
 ## [0.1.0] - 2026-08-14
 

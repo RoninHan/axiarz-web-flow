@@ -56,7 +56,7 @@ npm install          # 首次
 npm start            # 先建置 React 渲染器，再啟動桌面應用
 npm test             # 單元測試(74 例)
 npm run verify       # typecheck + 單元測試 + React 生產建置
-npm run smoke        # 真機冒煙驗證(23 例,無需 API key)
+npm run smoke        # 真機冒煙驗證(25 例,無需 API key)
 npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
 ```
 
@@ -109,6 +109,7 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 13 交互預覽容器代理已完成:可選容器啟動預覽、HTTP 就緒探測、本機回環端口映射、UI 沙箱狀態提示及具名容器定向清理。
 - Phase 14 pi 內置運行時已完成:固定 pi/Node 版本、獨立鎖文件、打包資源複製、環境變量/內建/PATH 三級發現及真 CLI 啟動驗證。
 - Phase 15 發布前收口已完成:修復預覽誤判、並發原子寫衝突、Job 歷史增長、Windows 沙箱 shell 邊界與容器退出清理，桌面冒煙加入真 pi runtime 啟動。
+- Phase 16 Mock/真實數據隔離已完成:桌面模式默認空規格、生成中 Skeleton、無規格提示、切換項目防競態；Mock 僅在瀏覽器演示流程注入。
 - pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。

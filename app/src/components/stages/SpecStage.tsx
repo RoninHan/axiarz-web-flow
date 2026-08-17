@@ -143,7 +143,20 @@ function DeployPicker() {
 }
 
 export default function SpecStage() {
-  const { specTab, setSpecTab } = usePipeline();
+  const { specTab, setSpecTab, rawSpec, features, models, apis, stages } = usePipeline();
+  const status = stages.find((stage) => stage.id === 2)?.status;
+  const hasSpec = rawSpec !== null || features.length > 0 || models.length > 0 || apis.length > 0;
+  if (!hasSpec && status === 'running') {
+    return (
+      <div className="body spec-loading" aria-live="polite">
+        <div className="empty">正在分析需求并生成规格…</div>
+        {[0, 1, 2, 3].map((row) => <div className="skeleton-row" key={row}><span /><span /><span /></div>)}
+      </div>
+    );
+  }
+  if (!hasSpec) {
+    return <div className="body"><div className="empty">尚无真实规格，请先在“需求输入”阶段填写需求并开始分析。</div></div>;
+  }
   return (
     <div className="body">
       <div className="tabs">

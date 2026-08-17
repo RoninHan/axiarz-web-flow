@@ -198,6 +198,8 @@ function registerSmokeHandlers() {
   ipcMain.handle('webview-preload', () => path.join(__dirname, 'webview-preload.js'));
   ipcMain.handle('project:list', () => []);
   ipcMain.handle('spec:read', () => null);
+  ipcMain.handle('state:read', () => null);
+  ipcMain.handle('change:read', () => []);
   ipcMain.handle('workflow:get', () => ({ schemaVersion: 1, projectId: 'smoke', revision: 0, activeStage: 1, stages: { 1: 'review', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle', 6: 'idle' }, attempts: {}, currentJob: null }));
   ipcMain.handle('workflow:command', (_e, { command }) => ({ state: { schemaVersion: 1, projectId: 'smoke', revision: 1, activeStage: command.stageId || 1, stages: { 1: 'review', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle', 6: 'idle' }, attempts: {}, currentJob: null }, event: {} }));
   ipcMain.handle('demo:open', () => {});
@@ -215,6 +217,15 @@ async function testIpcBridge() {
     check('IPC assessComplexity 端到端→S', r && r.tier === 'S', r && r.tier);
     const u = await win.webContents.executeJavaScript(`window.taskflow.getUsage()`);
     check('IPC getUsage 端到端', u && typeof u.promptTokens === 'number');
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().openProject('/tmp/tf-real-empty'); true;`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().selectStage(2); true;`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const emptySpec = await win.webContents.executeJavaScript(`(() => { const s=window.__pipeline.getState(); return {features:s.features.length,models:s.models.length,apis:s.apis.length,text:(document.querySelector('.empty')||{}).textContent||''}; })()`);
+    check('桌面新專案不顯示 Mock 規格', emptySpec.features === 0 && emptySpec.models === 0 && emptySpec.apis === 0 && emptySpec.text.includes('尚无真实规格'), JSON.stringify(emptySpec));
+    const realSpec = { features: [{ id: 'REAL-1', name: '真實功能', description: '來自 spec', priority: 'P0' }], dataModels: [], apiContracts: [], techStack: { selected: 'fullstack-js', options: [] }, deployment: { target: 'local', options: [] } };
+    const hydrated = await win.webContents.executeJavaScript(`(() => { window.__pipeline.getState().hydrateSpec(${JSON.stringify(realSpec)}); const s=window.__pipeline.getState(); return {count:s.features.length,id:s.features[0]?.id,name:s.features[0]?.name}; })()`);
+    check('真實規格覆蓋桌面空狀態', hydrated.count === 1 && hydrated.id === 'REAL-1' && hydrated.name === '真實功能');
   } catch (e) {
     check('IPC 橋接端到端', false, e.message);
   }
