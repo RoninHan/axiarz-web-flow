@@ -9,6 +9,28 @@ const TABS: [string, string][] = [
 ];
 
 const CONS: Record<string, string> = { pk: '主鍵', nn: '非空', uq: '唯一', def: '默認 now()' };
+const TIER_NAME: Record<string, string> = { S: '輕量', M: '標準', L: '完整' };
+
+function ComplexityBanner() {
+  const { complexityInfo, overrideComplexity, resetComplexity } = usePipeline();
+  if (!complexityInfo) return null;
+  const reasons = (complexityInfo.reasons || []).join('、');
+  const autoCount = Object.values(complexityInfo.gatePlan).filter((m) => m !== 'gate').length;
+  return (
+    <div className="cx-banner">
+      <span className="tag cx">{TIER_NAME[complexityInfo.tier] || complexityInfo.tier}模式</span>
+      <span className="muted" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {reasons || '—'}
+        {autoCount ? ` — ${autoCount} 個階段自動完成` : ''}
+      </span>
+      {complexityInfo.override ? (
+        <button className="btn small" onClick={resetComplexity}>恢復自動判定</button>
+      ) : complexityInfo.tier === 'S' ? (
+        <button className="btn small" onClick={() => overrideComplexity('M')}>改為標準流程</button>
+      ) : null}
+    </div>
+  );
+}
 
 function FeatureTable() {
   const { features, updateFeature } = usePipeline();
@@ -150,6 +172,7 @@ export default function SpecStage() {
   const { specTab, setSpecTab } = usePipeline();
   return (
     <div className="body">
+      <ComplexityBanner />
       <div className="tabs">
         {TABS.map(([id, name]) => (
           <div key={id} className={`tab ${specTab === id ? 'active' : ''}`} onClick={() => setSpecTab(id)}>

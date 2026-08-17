@@ -39,6 +39,29 @@ function normCons(c: string): string {
   return '';
 }
 
+// docs 檔名(每階段一份)
+const DOC_NAMES: Record<number, string> = {
+  1: '01-requirements.md', 2: '02-spec.md', 3: '03-ui-design.md', 4: '04-implementation.md', 5: '05-test-report.md', 6: '06-review-report.md',
+};
+
+// 由 store 狀態生成階段 markdown(簡化版,供 docs 落盤)
+function buildStageDoc(id: number, st: PipelineStore): string {
+  const lines: string[] = [`# 階段 ${id}`, '', `- 專案:${st.currentProject || ''}`, `- 時間:${new Date().toISOString()}`];
+  if (id === 1) lines.push('', '## 需求', '', '```', st.reqText, '```');
+  if (id === 2) {
+    lines.push('', '## 功能列表', ...st.features.map((f) => `- ${f.id} ${f.name}(${f.priority})${f.desc ? ' — ' + f.desc : ''}`));
+    lines.push('', '## 數據模型', ...st.models.map((m) => `- ${m.name}`));
+    lines.push('', '## API 契約', ...st.apis.map((a) => `- ${a.method} ${a.path}`));
+  }
+  if (id === 3) {
+    lines.push('', '## UI 預覽', '- 預覽文件:.taskflow/ui-preview/');
+    if (st.uiTweaks.length) lines.push('', '## 微調清單', ...st.uiTweaks.map((t) => `- ${t.sel}「${t.oldText}」→「${t.text}」`));
+  }
+  if (id === 5 && st.testReal) lines.push('', '## 測試報告', `- 結果:${st.testReal.pass} pass / ${st.testReal.fail} fail`);
+  if (id === 6 && st.realFindings) lines.push('', '## 審查報告', ...st.realFindings.map((f) => `- [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.desc}`));
+  return lines.join('\n');
+}
+
 interface PipelineStore {
   // pipeline
   stages: Stage[];
@@ -46,6 +69,7 @@ interface PipelineStore {
   currentProject: string | null;
   projects: string[];
   reqText: string;
+  flowVersion: number;
   gatePlan: Record<number, GateMode>;
   complexityInfo: ComplexityInfo | null;
   // spec
@@ -77,11 +101,17 @@ interface PipelineStore {
   chatInput: string;
   streamText: string;
   toastMsg: string;
+  // preview / usage
+  previewing: boolean;
+  usage: { promptTokens: number; completionTokens: number; calls: number } | null;
 
   // actions
   selectStage: (id: number) => void;
   openProject: (path: string) => void;
   resetPipeline: () => void;
+  invalidate: () => void;
+  persist: () => void;
+  restoreState: () => Promise<void>;
   confirmStage: (id: number) => void;
   runStage: (id: number) => void;
   mockTransition: (id: number) => void;
@@ -117,6 +147,11 @@ interface PipelineStore {
   appendStream: (delta: string) => void;
   settleStream: () => void;
   showToast: (msg: string) => void;
+  fixFinding: (i: number) => void;
+  togglePreview: () => void;
+  refreshUsage: () => void;
+  overrideComplexity: (tier: 'S' | 'M' | 'L') => void;
+  resetComplexity: () => void;
 }
 
 export const usePipeline = create<PipelineStore>((set, get) => ({
@@ -125,6 +160,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   currentProject: null,
   projects: [],
   reqText: '',
+  flowVersion: 0,
   gatePlan: {},
   complexityInfo: null,
 
@@ -153,16 +189,57 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   chatInput: '',
   streamText: '',
   toastMsg: '',
+  previewing: false,
+  usage: null,
 
   selectStage: (id) => set({ activeStage: id }),
 
   openProject: (path) => {
     get().resetPipeline();
+    get().invalidate();
     set({
       currentProject: path,
       projects: [path, ...get().projects.filter((p) => p !== path)].slice(0, 5),
       stages: get().stages.map((s) => ({ ...s, status: s.id === 1 ? 'review' : 'idle' })),
     });
+    get().persist();
+    // 桌面:嘗試恢復續跑狀態
+    if (getTaskflow()) setTimeout(() => get().restoreState(), 150);
+  },
+
+  // 世代遞增:使在跑的異步生成失效(防競態)
+  invalidate: () => set({ flowVersion: get().flowVersion + 1 }),
+
+  // 持久化狀態到 .taskflow/state.json(桌面)
+  persist: () => {
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    if (!tf || !dir) return;
+    const st = get();
+    const statuses: Record<number, string> = {};
+    st.stages.forEach((s) => { statuses[s.id] = s.status; });
+    tfCall(() => tf.saveState(dir, { activeStage: st.activeStage, statuses, reqText: st.reqText, chat: st.chatLog })).catch(() => {});
+  },
+
+  // 恢復續跑狀態(桌面,啟動/開專案時)
+  restoreState: async () => {
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    if (!tf || !dir) return;
+    try {
+      const r = await tfCall(() => tf.readState(dir));
+      const st = r as { activeStage?: number; statuses?: Record<string, string>; reqText?: string; chat?: { who: string; text: string }[] };
+      if (!st || !st.statuses) return;
+      set({
+        stages: get().stages.map((s) => {
+          const stt = st.statuses![s.id];
+          return { ...s, status: (stt === 'running' ? 'review' : stt || 'idle') as StageStatus };
+        }),
+        activeStage: st.activeStage || 1,
+        reqText: st.reqText || '',
+        chatLog: (st.chat || []).map((c) => ({ who: (c.who === 'me' ? 'me' : 'ai') as 'ai' | 'me', text: c.text })),
+      });
+    } catch { /* 無續跑狀態 */ }
   },
 
   resetPipeline: () => {
@@ -193,10 +270,16 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   confirmStage: (id) => {
     const cur = get().stages.find((s) => s.id === id);
     if (!cur || cur.status !== 'review') return;
-    // 階段 2 確認:落盤編輯後的規格(桌面)
-    if (id === 2) {
-      const tf = getTaskflow();
-      if (tf && get().currentProject) tfCall(() => tf.saveSpec(get().currentProject as string, get().collectSpec())).catch(() => {});
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    // 落盤:規格(階段 2)/ UI 微調(階段 3)/ docs(每階段)/ 用量刷新
+    if (tf && dir) {
+      if (id === 2) tfCall(() => tf.saveSpec(dir, get().collectSpec())).catch(() => {});
+      if (id === 3 && get().uiTweaks.length) tfCall(() => tf.saveTweaks(dir, get().uiTweaks)).catch(() => {});
+      const md = buildStageDoc(id, get());
+      const name = DOC_NAMES[id];
+      if (name && md) tfCall(() => tf.writeDocs(dir, name, md)).catch(() => {});
+      get().refreshUsage();
     }
     set({ stages: patchStage(get().stages, id, 'done') });
     const next = get().stages.find((s) => s.id === id + 1);
@@ -212,39 +295,61 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     const dir = get().currentProject;
     if (!tf || !dir) { get().mockTransition(id); return; }
     set({ stages: patchStage(get().stages, id, 'running') });
+    const ver = get().flowVersion;
+    const isCurrent = () => ver === get().flowVersion;
     (async () => {
       try {
         if (id === 2) {
           const spec = await tfCall(() => tf.generateSpec(dir, get().reqText));
+          if (!isCurrent()) return;
           get().hydrateSpec(spec);
           const cx = await tfCall(() => tf.assessComplexity(get().collectSpec()));
+          if (!isCurrent()) return;
           if (cx && cx.gatePlan) set({ complexityInfo: cx as unknown as ComplexityInfo, gatePlan: cx.gatePlan as Record<number, GateMode> });
           set({ activeStage: 2, stages: patchStage(get().stages, 1, 'done').map((s) => (s.id === 2 ? { ...s, status: 'review' } : s)) });
           get().chatAI('規格生成完成 — 請確認五塊內容。');
+          get().persist();
         } else if (id === 3) {
           await tfCall(() => tf.generateUI(dir));
           const srv = await tfCall(() => tf.serveUI(dir));
+          if (!isCurrent()) return;
           set({ uiPreviewUrl: srv.url, stages: patchStage(get().stages, 3, 'review') });
           get().chatAI('UI 預覽已生成 — 點擊元素微調後確認。');
+          get().persist();
         } else if (id === 4) {
           const r = await tfCall(() => tf.generateCode(dir));
+          if (!isCurrent()) return;
           const tree = await tfCall(() => tf.tree(dir));
           const contents: Record<string, string> = {};
           for (const f of tree.slice(0, 20)) { try { contents[f] = await tf.readFile(dir, f); } catch { /* 跳過 */ } }
           set({ fileContents: contents, curFile: tree[0] || 'server.js', stages: patchStage(get().stages, 4, 'review') });
           get().chatAI(`已生成 ${r.written.length} 個文件 — ${r.contract.length ? '契約缺失:' + r.contract.join(',') : '契約檢查通過 ✓'}`);
+          get().persist();
         } else if (id === 5) {
           await tfCall(() => tf.generateTests(dir));
-          const tr = await tfCall(() => tf.runTests(dir));
-          set({ testReal: tr as TestResult, stages: patchStage(get().stages, 5, 'review') });
-          get().chatAI(`測試完成:${tr.pass} pass / ${tr.fail} fail。`);
+          let tr = await tfCall(() => tf.runTests(dir));
+          let rounds = 1;
+          while (tr.fail > 0 && rounds < 3) {   // 測試失敗自動修復(最多 3 輪)
+            if (!isCurrent()) return;
+            get().chatAI(`測試失敗 ${tr.fail} 項 — 自動修復(第 ${rounds} 輪)…`);
+            await tfCall(() => tf.fixWithOutput(dir, tr.output));
+            tr = await tfCall(() => tf.runTests(dir));
+            rounds++;
+          }
+          if (!isCurrent()) return;
+          set({ testReal: { ...tr, rounds } as TestResult, stages: patchStage(get().stages, 5, 'review') });
+          get().chatAI(`測試完成:${tr.pass} pass / ${tr.fail} fail${rounds > 1 ? `(自動修復 ${rounds - 1} 輪)` : ''}。`);
+          get().persist();
         } else if (id === 6) {
           const r = await tfCall(() => tf.reviewCode(dir));
+          if (!isCurrent()) return;
           const rr = r as { findings?: unknown[]; static?: unknown };
           set({ realFindings: (rr.findings || []) as Finding[], realStatic: (rr.static || null) as StaticResult | null, stages: patchStage(get().stages, 6, 'review') });
           get().chatAI(`審查完成:${(rr.findings || []).length} 個問題。`);
+          get().persist();
         }
       } catch (e) {
+        if (!isCurrent()) return;
         get().showToast('執行失敗:' + ((e as Error).message || e));
         set({ stages: patchStage(get().stages, id, 'review') });
       }
@@ -268,6 +373,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
 
   // 重新分析(需求 → 規格)
   reanalyze: () => {
+    get().invalidate();
     set({ activeStage: 2, stages: patchStage(get().stages, 2, 'running') });
     get().runStage(2);
   },
@@ -309,6 +415,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   },
 
   rerunStage: (id) => {
+    get().invalidate();
     set({
       activeStage: id,
       stages: get().stages.map((s) => {
@@ -321,6 +428,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   },
 
   revertTo: (id) => {
+    get().invalidate();
     set({
       activeStage: id,
       stages: get().stages.map((s) => {
@@ -366,7 +474,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   setTestReal: (t) => set({ testReal: t }),
   setFindings: (f) => set({ realFindings: f }),
   setStatic: (s) => set({ realStatic: s }),
-  chatAI: (text) => set({ chatLog: [...get().chatLog, { who: 'ai' as const, text }] }),
+  chatAI: (text) => { set({ chatLog: [...get().chatLog, { who: 'ai' as const, text }] }); get().persist(); },
   sendChat: (text) => {
     if (!text.trim()) return;
     set({ chatLog: [...get().chatLog, { who: 'me' as const, text }] });
@@ -383,6 +491,85 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   showToast: (msg) => {
     set({ toastMsg: msg });
     setTimeout(() => set({ toastMsg: '' }), 3000);
+  },
+
+  // 審查一鍵回修:修單條 finding 並重審
+  fixFinding: (i) => {
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    const findings = get().realFindings;
+    const f = findings ? findings[i] : undefined;
+    if (!tf || !dir || !f) return;
+    (async () => {
+      try {
+        get().showToast('修復中…');
+        const r = await tfCall(() => tf.fixFindings(dir, [f]));
+        const rr = r as { resolved: number; findings?: unknown[] };
+        if (rr.resolved > 0 && get().realFindings) {
+          set({ realFindings: get().realFindings!.filter((_, idx) => idx !== i) });
+          get().chatAI(`已回修並驗證通過(剩餘 ${get().realFindings!.length} 個問題)。`);
+        } else {
+          set({ realFindings: ((rr.findings as Finding[]) || get().realFindings) as Finding[] });
+          get().chatAI('回修未完全解決,已更新審查結果。');
+        }
+        get().persist();
+      } catch (e) {
+        get().showToast('回修失敗:' + ((e as Error).message || e));
+      }
+    })();
+  },
+
+  // 本機預覽:啟動/停止生成的 app
+  togglePreview: () => {
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    if (!tf || !dir) { get().showToast('預覽僅在桌面版可用'); return; }
+    if (get().previewing) {
+      tfCall(() => tf.previewStop()).catch(() => {});
+      set({ previewing: false });
+      get().showToast('已停止預覽');
+      return;
+    }
+    (async () => {
+      try {
+        const r = await tfCall(() => tf.previewStart(dir));
+        set({ previewing: true });
+        get().showToast('預覽已啟動:' + r.url);
+      } catch (e) {
+        get().showToast('預覽失敗:' + ((e as Error).message || e));
+      }
+    })();
+  },
+
+  refreshUsage: () => {
+    const tf = getTaskflow();
+    if (!tf) return;
+    tfCall(() => tf.getUsage()).then((u) => set({ usage: u })).catch(() => {});
+  },
+
+  // 複雜度覆寫(輕量模式)
+  overrideComplexity: (tier) => {
+    const plans: Record<string, Record<number, GateMode>> = {
+      S: { 3: 'auto', 4: 'auto', 5: 'report', 6: 'report' },
+      M: { 3: 'gate', 4: 'gate', 5: 'gate', 6: 'report' },
+      L: { 3: 'gate', 4: 'gate', 5: 'gate', 6: 'gate' },
+    };
+    const ci = get().complexityInfo;
+    const next: ComplexityInfo = ci
+      ? { ...ci, tier, override: true, gatePlan: plans[tier] }
+      : { tier, score: 0, gatePlan: plans[tier], override: true };
+    set({ complexityInfo: next, gatePlan: plans[tier] });
+    get().persist();
+  },
+  resetComplexity: () => {
+    const tf = getTaskflow();
+    if (tf && get().currentProject) {
+      tfCall(() => tf.assessComplexity(get().collectSpec())).then((cx) => {
+        if (cx && cx.gatePlan) set({ complexityInfo: cx as unknown as ComplexityInfo, gatePlan: cx.gatePlan as Record<number, GateMode> });
+      }).catch(() => {});
+    } else {
+      set({ complexityInfo: null, gatePlan: {} });
+    }
   },
 }));
 

@@ -34,15 +34,28 @@ export default function UIConfirmStage() {
         <div className="ui-edit">
           <div className="ui-elem-info">{uiElem.sel} · 「{uiElem.text}」</div>
           <div className="ui-fields">
-            <input placeholder="新文字" defaultValue={uiElem.text} id="ui-text-input" />
+            <label className="fld">文字<input placeholder="新文字" defaultValue={uiElem.text} id="ui-text-input" /></label>
+            <label className="fld">字型大小<input placeholder={uiElem.fontSize || '如 18px'} id="ui-font-input" /></label>
+            <label className="fld">文字顏色<input placeholder="如 #ff0000" id="ui-color-input" /></label>
+            <label className="fld">背景<input placeholder="如 #f0f0f0" id="ui-bg-input" /></label>
           </div>
           <div className="ui-actions">
             <button
               className="btn"
               onClick={() => {
-                const el = document.getElementById('ui-text-input') as HTMLInputElement | null;
-                const text = el?.value.trim() || uiElem.text;
-                applyTweak({ sel: uiElem.sel, text, oldText: uiElem.text });
+                const g = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value.trim() || '';
+                const text = g('ui-text-input') || uiElem.text;
+                applyTweak({
+                  sel: uiElem.sel,
+                  text: text !== uiElem.text ? text : undefined,
+                  fontSize: g('ui-font-input') || undefined,
+                  color: g('ui-color-input') || undefined,
+                  bg: g('ui-bg-input') || undefined,
+                  oldText: uiElem.text,
+                  oldFontSize: uiElem.fontSize,
+                  oldColor: uiElem.color,
+                  oldBg: uiElem.bg,
+                });
               }}
             >
               套用

@@ -179,3 +179,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 /* toast */
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; background: #111827; color: #fff; font-size: 12.5px; padding: 9px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.show { opacity: 1; }
+
+/* usage + complexity banner + ui fields */
+.usage { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.cx-banner { display: flex; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 8px 12px; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; }
+.tag.cx { background: var(--accent); color: #fff; border-color: var(--accent); }
+.fld { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+.ui-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ui-fields input { width: 100%; }

@@ -3,7 +3,7 @@ import { usePipeline } from '../../store';
 const SEV: Record<string, string> = { high: '高', mid: '中', low: '低' };
 
 export default function ReviewStage() {
-  const { realFindings, realStatic } = usePipeline();
+  const { realFindings, realStatic, fixFinding } = usePipeline();
   const findings = realFindings || [];
   return (
     <div className="body">
@@ -32,6 +32,7 @@ export default function ReviewStage() {
               <div className="loc mono">{f.file}{f.line ? ':' + f.line : ''}</div>
               <div className="desc">{f.desc}</div>
             </div>
+            <button className="btn small" onClick={() => fixFinding(i)}>一鍵回修</button>
           </div>
         ))
       )}
