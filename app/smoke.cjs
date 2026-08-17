@@ -136,6 +136,16 @@ async function testReactBuild() {
     check('React 掛載(root 有內容)', probe.rootChildren > 0);
     check('React StartScreen 渲染', probe.hasStart);
     check('React 無 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
+    // 開專案 → pipeline 與產物面板應渲染
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().openProject('/tmp/tf-react-demo'); true;`);
+    await new Promise((r) => setTimeout(r, 300));
+    const probe2 = await win.webContents.executeJavaScript(`(() => ({
+      stages: document.querySelectorAll('.stage').length,
+      hasPipeline: !!document.querySelector('.pipeline'),
+      artifactHead: (document.querySelector('.artifact .head')||{}).textContent || '',
+    }))()`);
+    check('React pipeline 渲染 6 階段', probe2.stages === 6);
+    check('React 產物面板渲染', probe2.artifactHead.includes('需求'), probe2.artifactHead);
   } catch (e) {
     check('React 建置載入', false, e.message);
   }

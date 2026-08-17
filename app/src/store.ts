@@ -1,22 +1,20 @@
 import { create } from 'zustand';
 import { getTaskflow, tfCall } from './bridge';
+import {
+  MOCK_APIS, MOCK_DEPLOYS, MOCK_FEATURES, MOCK_FILES, MOCK_FINDINGS, MOCK_MODELS, MOCK_STACKS, MOCK_TESTS,
+  type SpecApi, type SpecFeature, type SpecModel, type StackOpt, type DeployOpt,
+} from './mock-data';
 
 export type StageStatus = 'idle' | 'running' | 'review' | 'done' | 'stale';
 export type GateMode = 'gate' | 'auto' | 'report';
 
-export interface Stage {
-  id: number;
-  name: string;
-  status: StageStatus;
-}
-
-export interface ComplexityInfo {
-  tier: string;
-  score: number;
-  reasons?: string[];
-  gatePlan: Record<number, GateMode>;
-  override?: boolean;
-}
+export interface Stage { id: number; name: string; status: StageStatus; }
+export interface ComplexityInfo { tier: string; score: number; reasons?: string[]; gatePlan: Record<number, GateMode>; override?: boolean; }
+export interface Tweak { sel: string; text?: string; fontSize?: string; color?: string; bg?: string; oldText: string; oldFontSize?: string; oldColor?: string; oldBg?: string; }
+export interface UiElem { sel: string; text: string; fontSize?: string; color?: string; bg?: string; }
+export interface Finding { severity: string; file: string; line?: string; desc: string; }
+export interface TestResult { pass: number; fail: number; code: number | null; rounds: number; output: string; }
+export interface StaticResult { ok: boolean; checked: number; errors: { file: string; message: string }[]; }
 
 const STAGE_DEFS: Stage[] = [
   { id: 1, name: '需求輸入', status: 'idle' },
@@ -32,6 +30,7 @@ function patchStage(stages: Stage[], id: number, status: StageStatus): Stage[] {
 }
 
 interface PipelineStore {
+  // pipeline
   stages: Stage[];
   activeStage: number;
   currentProject: string | null;
@@ -39,6 +38,33 @@ interface PipelineStore {
   reqText: string;
   gatePlan: Record<number, GateMode>;
   complexityInfo: ComplexityInfo | null;
+  // spec
+  specTab: string;
+  features: SpecFeature[];
+  models: SpecModel[];
+  apis: SpecApi[];
+  stacks: StackOpt[];
+  stackSel: string;
+  stackExtra: string;
+  stackCustom: Record<string, string>;
+  deploys: DeployOpt[];
+  deploySel: string;
+  deployEnv: string;
+  deployCi: boolean;
+  // ui confirm
+  uiPreviewUrl: string | null;
+  uiTweaks: Tweak[];
+  uiElem: UiElem | null;
+  // code
+  curFile: string;
+  fileContents: Record<string, string>;
+  // test / review
+  testReal: TestResult | null;
+  realFindings: Finding[] | null;
+  realStatic: StaticResult | null;
+  // chat
+  chatLog: { who: 'ai' | 'me'; text: string }[];
+
   // actions
   selectStage: (id: number) => void;
   openProject: (path: string) => void;
@@ -49,6 +75,26 @@ interface PipelineStore {
   setGatePlan: (gp: Record<number, GateMode>) => void;
   setComplexity: (c: ComplexityInfo | null) => void;
   setReqText: (t: string) => void;
+  fillExample: (idx: number) => void;
+  setSpecTab: (t: string) => void;
+  updateFeature: (i: number, col: 'name' | 'desc', v: string) => void;
+  updateModel: (ti: number, field: string, fi?: number, v?: string) => void;
+  updateApiPath: (i: number, v: string) => void;
+  selectStack: (id: string) => void;
+  setStackExtra: (v: string) => void;
+  selectDeploy: (id: string) => void;
+  setDeployEnv: (v: string) => void;
+  setDeployCi: (b: boolean) => void;
+  setUiPreviewUrl: (u: string | null) => void;
+  setUiElem: (e: UiElem | null) => void;
+  applyTweak: (t: Tweak) => void;
+  resetTweak: () => void;
+  selectFile: (f: string) => void;
+  setTestReal: (t: TestResult | null) => void;
+  setFindings: (f: Finding[] | null) => void;
+  setStatic: (s: StaticResult | null) => void;
+  chatAI: (text: string) => void;
+  sendChat: (text: string) => void;
 }
 
 export const usePipeline = create<PipelineStore>((set, get) => ({
@@ -59,6 +105,29 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   reqText: '',
   gatePlan: {},
   complexityInfo: null,
+
+  specTab: 'features',
+  features: MOCK_FEATURES.map((f) => ({ ...f })),
+  models: MOCK_MODELS.map((m) => ({ ...m, fields: m.fields.map((f) => ({ ...f })) })),
+  apis: MOCK_APIS.map((a) => ({ ...a })),
+  stacks: MOCK_STACKS.map((s) => ({ ...s })),
+  stackSel: 'fullstack-js',
+  stackExtra: '',
+  stackCustom: { frontend: '', backend: '', db: '', auth: '' },
+  deploys: MOCK_DEPLOYS.map((d) => ({ ...d })),
+  deploySel: 'local',
+  deployEnv: 'DATABASE_URL=sqlite://./data.db\nJWT_SECRET=change-me',
+  deployCi: true,
+
+  uiPreviewUrl: null,
+  uiTweaks: [],
+  uiElem: null,
+  curFile: 'server.js',
+  fileContents: { ...MOCK_FILES },
+  testReal: null,
+  realFindings: null,
+  realStatic: null,
+  chatLog: [],
 
   selectStage: (id) => set({ activeStage: id }),
 
@@ -78,10 +147,24 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
       reqText: '',
       gatePlan: {},
       complexityInfo: null,
+      specTab: 'features',
+      features: MOCK_FEATURES.map((f) => ({ ...f })),
+      models: MOCK_MODELS.map((m) => ({ ...m, fields: m.fields.map((f) => ({ ...f })) })),
+      apis: MOCK_APIS.map((a) => ({ ...a })),
+      stackSel: 'fullstack-js',
+      deploySel: 'local',
+      uiTweaks: [],
+      uiElem: null,
+      uiPreviewUrl: null,
+      curFile: 'server.js',
+      fileContents: { ...MOCK_FILES },
+      testReal: null,
+      realFindings: null,
+      realStatic: null,
+      chatLog: [],
     });
   },
 
-  // 確認階段:done + 推進下一階段(mock:300ms 後轉 review;真實 runStage 由 Phase 3+ 接)
   confirmStage: (id) => {
     const cur = get().stages.find((s) => s.id === id);
     if (!cur || cur.status !== 'review') return;
@@ -89,8 +172,14 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     const next = get().stages.find((s) => s.id === id + 1);
     if (next) {
       set({ activeStage: id + 1, stages: patchStage(get().stages, id + 1, 'running') });
+      // mock:300ms 後轉 review,並填入階段 mock 資料
       setTimeout(() => {
-        set({ stages: patchStage(get().stages, id + 1, 'review') });
+        const patch: Partial<PipelineStore> = { stages: patchStage(get().stages, id + 1, 'review') };
+        if (id + 1 === 3) patch.uiPreviewUrl = 'mock://ui-preview';
+        if (id + 1 === 4) patch.realFindings = null;
+        if (id + 1 === 5) patch.testReal = { ...MOCK_TESTS };
+        if (id + 1 === 6) { patch.realFindings = MOCK_FINDINGS.map((f) => ({ ...f })); patch.realStatic = { ok: true, checked: 12, errors: [] }; }
+        set(patch as PipelineStore);
       }, 300);
     }
   },
@@ -121,15 +210,48 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   setGatePlan: (gp) => set({ gatePlan: gp }),
   setComplexity: (c) => set({ complexityInfo: c }),
   setReqText: (t) => set({ reqText: t }),
+  fillExample: (idx) => {
+    const text = ['待辦事項 API', '內部工單系統'][idx]
+      ? idx === 0
+        ? '一個極簡待辦事項 API:列出 / 新增 / 勾選完成待辦。單一資料表 todos…'
+        : '一個內部工單系統:員工登入、提交工單、主管分派…'
+      : '';
+    set({ reqText: text });
+  },
+  setSpecTab: (t) => set({ specTab: t }),
+  updateFeature: (i, col, v) => set({ features: get().features.map((f, idx) => (idx === i ? { ...f, [col]: v } : f)) }),
+  updateModel: (ti, field, fi, v) => set({
+    models: get().models.map((m, mi) => {
+      if (mi !== ti) return m;
+      if (field === 'name' && v != null) return { ...m, name: v };
+      if (fi != null && v != null) return { ...m, fields: m.fields.map((f, x) => (x === fi ? { ...f, [field]: v } : f)) };
+      return m;
+    }),
+  }),
+  updateApiPath: (i, v) => set({ apis: get().apis.map((a, idx) => (idx === i ? { ...a, path: v } : a)) }),
+  selectStack: (id) => set({ stackSel: id }),
+  setStackExtra: (v) => set({ stackExtra: v }),
+  selectDeploy: (id) => set({ deploySel: id }),
+  setDeployEnv: (v) => set({ deployEnv: v }),
+  setDeployCi: (b) => set({ deployCi: b }),
+  setUiPreviewUrl: (u) => set({ uiPreviewUrl: u }),
+  setUiElem: (e) => set({ uiElem: e }),
+  applyTweak: (t) => set({ uiTweaks: [...get().uiTweaks.filter((x) => x.sel !== t.sel), t] }),
+  resetTweak: () => { const e = get().uiElem; if (e) set({ uiTweaks: get().uiTweaks.filter((x) => x.sel !== e.sel) }); },
+  selectFile: (f) => set({ curFile: f }),
+  setTestReal: (t) => set({ testReal: t }),
+  setFindings: (f) => set({ realFindings: f }),
+  setStatic: (s) => set({ realStatic: s }),
+  chatAI: (text) => set({ chatLog: [...get().chatLog, { who: 'ai' as const, text }] }),
+  sendChat: (text) => set({ chatLog: [...get().chatLog, { who: 'me' as const, text }] }),
 }));
 
-// 供 Phase 3+ 使用:桌面模式選資料夾
+// 供各階段用:桌面模式選資料夾
 export async function pickProjectFolder(): Promise<string | null> {
   const tf = getTaskflow();
   if (tf) {
     const r = await tfCall(() => tf.openProject());
     return r ? r.dir : null;
   }
-  // mock 模式:輸入假路徑
   return window.prompt('輸入專案資料夾路徑(演示)', '~/dev/projects/demo-app');
 }
