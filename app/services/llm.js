@@ -97,17 +97,18 @@ async function callLLM({ system, user }, settings, context = {}) {
 
     // openai 兼容(openai / deepseek / glm / kimi / 自訂 baseUrl)
     const base = s.baseUrl || preset.baseUrl;
-    const wantsJSON = /规格|JSON/.test(operation);
+    const wantsJSON = /规格|JSON|UI 规划/.test(operation);
+    const needsCompleteOutput = wantsJSON || /^UI /.test(operation);
     const requestBody = {
       model,
       temperature: 0.3,
-      max_tokens: wantsJSON ? 16384 : 8192,
+      max_tokens: needsCompleteOutput ? 16384 : 8192,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     };
     if (wantsJSON) requestBody.response_format = { type: 'json_object' };
     // DeepSeek V4 默认开启 thinking，推理 token 会挤占 JSON 输出预算。
     // 结构化生成更需要完整、可解析的响应，因此显式关闭思考模式。
-    if (provider === 'deepseek' && wantsJSON) requestBody.thinking = { type: 'disabled' };
+    if (provider === 'deepseek' && needsCompleteOutput) requestBody.thinking = { type: 'disabled' };
     const r = await fetch(base + '/chat/completions', {
       method: 'POST',
       signal: ctrl.signal,
@@ -225,13 +226,33 @@ async function generateUI(spec, tweaks, settings, context) {
   const user = `spec.json:\n${JSON.stringify(spec, null, 2)}${tweakNote}`;
   // 1) 規劃頁面清單
   let pages = [];
-  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user }, settings, context)).pages || []; } catch (e) { if (context && context.signal && context.signal.aborted) throw e; }
+  const planContext = { ...context, operation: 'UI 规划' };
+  savePrompt(context, 'ui-plan', UI_PLAN, user);
+  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user }, settings, planContext)).pages || []; } catch (e) { if (context && context.signal && context.signal.aborted) throw e; }
   const pageNote = pages.length ? `\n\n頁面清單:${pages.join('、')}` : '';
   // 2) 逐文件生成(每文件 ≤8K token,避免截斷)
-  const html = stripFences(await callLLM({ system: UI_HTML_SYSTEM, user: user + pageNote }, settings, context));
+  const htmlUser = user + pageNote;
+  savePrompt(context, 'ui-html', UI_HTML_SYSTEM, htmlUser);
+  const html = stripFences(await callLLM({ system: UI_HTML_SYSTEM, user: htmlUser }, settings, { ...context, operation: 'UI HTML' }));
+  if (!html.trim() || !/<html[\s>]/i.test(html) || !/<body[\s>]/i.test(html)) {
+    const failure = saveArtifact(context, 'llm-failures', 'ui-invalid-html', 'html', html);
+    emitEvent({ type: 'llm_parse_error', operation: 'UI HTML', message: 'HTML 为空或缺少 html/body 结构', path: failure });
+    throw new Error('UI 生成失败：HTML 为空或结构不完整，请重跑');
+  }
   const ref = html.slice(0, 6000);
-  const css = stripFences(await callLLM({ system: UI_CSS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings, context));
-  const js = stripFences(await callLLM({ system: UI_JS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings, context));
+  const cssUser = user + `\n\nHTML 結構(節選):\n${ref}`;
+  savePrompt(context, 'ui-css', UI_CSS_SYSTEM, cssUser);
+  const css = stripFences(await callLLM({ system: UI_CSS_SYSTEM, user: cssUser }, settings, { ...context, operation: 'UI CSS' }));
+  if (!css.trim()) throw new Error('UI 生成失败：CSS 为空，请重跑');
+  const jsUser = user + `\n\nHTML 結構(節選):\n${ref}`;
+  savePrompt(context, 'ui-js', UI_JS_SYSTEM, jsUser);
+  const js = stripFences(await callLLM({ system: UI_JS_SYSTEM, user: jsUser }, settings, { ...context, operation: 'UI JavaScript' }));
+  try { new Function(js); }
+  catch (error) {
+    const failure = saveArtifact(context, 'llm-failures', 'ui-invalid-javascript', 'js', js);
+    emitEvent({ type: 'llm_parse_error', operation: 'UI JavaScript', message: error.message, path: failure });
+    throw new Error(`UI 生成失败：JavaScript 不完整（${error.message}）`);
+  }
   return { files: { 'index.html': html, 'style.css': css, 'app.js': js } };
 }
 

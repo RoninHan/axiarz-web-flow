@@ -324,8 +324,10 @@ ipcMain.handle('llm:ui', async (_e, { dir, jobId }) => {
     const tweaks = project.readTweaks(dir);
     const out = await generateUI(spec, tweaks, undefined, jobContext(jobId, dir, 3));
     const files = (out && out.files) || out;   // 兼容 {files:{...}} 與直接映射
+    if (!files || !files['index.html'] || !files['index.html'].trim()) throw new Error('生成結果的 index.html 為空');
     project.writeUI(dir, files);
-    if (!fs.existsSync(path.join(dir, '.taskflow', 'ui-preview', 'index.html'))) throw new Error('生成結果缺少 index.html');
+    const htmlPath = path.join(dir, '.taskflow', 'ui-preview', 'index.html');
+    if (!fs.existsSync(htmlPath) || fs.statSync(htmlPath).size === 0) throw new Error('生成結果缺少有效 index.html');
     return { written: Object.keys(files) };
   } catch (e) { return { error: e.message }; }
 });
