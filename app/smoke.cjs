@@ -146,6 +146,16 @@ async function testReactBuild() {
     }))()`);
     check('React pipeline 渲染 6 階段', probe2.stages === 6);
     check('React 產物面板渲染', probe2.artifactHead.includes('需求'), probe2.artifactHead);
+    // mock 流轉:重新分析 → 規格確認(mockTransition)
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().reanalyze(); true;`);
+    await new Promise((r) => setTimeout(r, 500));
+    const probe3 = await win.webContents.executeJavaScript(`(() => ({
+      artifactHead: (document.querySelector('.artifact .head')||{}).textContent || '',
+      hasTabs: !!document.querySelector('.tabs'),
+      stage2Review: (window.__pipeline.getState().stages.find(s=>s.id===2)||{}).status,
+    }))()`);
+    check('React mock 流轉到規格確認', probe3.artifactHead.includes('規格') && probe3.hasTabs, probe3.artifactHead);
+    check('React 階段 2 狀態 review', probe3.stage2Review === 'review', probe3.stage2Review);
   } catch (e) {
     check('React 建置載入', false, e.message);
   }

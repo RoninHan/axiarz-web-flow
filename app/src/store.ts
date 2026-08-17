@@ -29,6 +29,16 @@ function patchStage(stages: Stage[], id: number, status: StageStatus): Stage[] {
   return stages.map((s) => (s.id === id ? { ...s, status } : s));
 }
 
+// 約束名正規化:LLM 輸出(pk/not null/unique/default)→ UI chips(pk/nn/uq/def)
+function normCons(c: string): string {
+  const s = String(c || '').toLowerCase();
+  if (s.includes('primary') || s === 'pk') return 'pk';
+  if (s.includes('not null') || s === 'nn') return 'nn';
+  if (s.includes('unique') || s === 'uq') return 'uq';
+  if (s.includes('default') || s === 'def') return 'def';
+  return '';
+}
+
 interface PipelineStore {
   // pipeline
   stages: Stage[];
@@ -73,6 +83,11 @@ interface PipelineStore {
   openProject: (path: string) => void;
   resetPipeline: () => void;
   confirmStage: (id: number) => void;
+  runStage: (id: number) => void;
+  mockTransition: (id: number) => void;
+  reanalyze: () => void;
+  hydrateSpec: (spec: unknown) => void;
+  collectSpec: () => Record<string, unknown>;
   rerunStage: (id: number) => void;
   revertTo: (id: number) => void;
   setGatePlan: (gp: Record<number, GateMode>) => void;
@@ -178,23 +193,119 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   confirmStage: (id) => {
     const cur = get().stages.find((s) => s.id === id);
     if (!cur || cur.status !== 'review') return;
+    // 階段 2 確認:落盤編輯後的規格(桌面)
+    if (id === 2) {
+      const tf = getTaskflow();
+      if (tf && get().currentProject) tfCall(() => tf.saveSpec(get().currentProject as string, get().collectSpec())).catch(() => {});
+    }
     set({ stages: patchStage(get().stages, id, 'done') });
     const next = get().stages.find((s) => s.id === id + 1);
     if (next) {
       set({ activeStage: id + 1, stages: patchStage(get().stages, id + 1, 'running') });
-      // mock:300ms 後轉 review,並填入階段 mock 資料 + 對話
-      setTimeout(() => {
-        const patch: Partial<PipelineStore> = { stages: patchStage(get().stages, id + 1, 'review') };
-        const chat: string[] = [];
-        if (id + 1 === 2) { patch.complexityInfo = { tier: 'M', score: 49, reasons: ['有認證(需登入/權限)', '多表關聯(外鍵)'], gatePlan: { 3: 'gate', 4: 'gate', 5: 'gate', 6: 'report' } }; chat.push('規格生成完成 — 請確認五塊內容(演示數據)。'); }
-        if (id + 1 === 3) { patch.uiPreviewUrl = 'mock://ui-preview'; chat.push('UI 預覽已生成 — 點擊元素可微調文字。'); }
-        if (id + 1 === 4) { chat.push('已生成全棧代碼 — 契約檢查通過 ✓'); }
-        if (id + 1 === 5) { patch.testReal = { ...MOCK_TESTS }; chat.push(`測試完成:${MOCK_TESTS.pass} pass / ${MOCK_TESTS.fail} fail(演示)。`); }
-        if (id + 1 === 6) { patch.realFindings = MOCK_FINDINGS.map((f) => ({ ...f })); patch.realStatic = { ok: true, checked: 12, errors: [] }; chat.push(`審查完成:靜態檢查 ✓、${MOCK_FINDINGS.length} 個 AI 審查問題(演示)。`); }
-        if (chat.length) patch.chatLog = [...get().chatLog, ...chat.map((text) => ({ who: 'ai' as const, text }))];
-        set(patch as PipelineStore);
-      }, 300);
+      get().runStage(id + 1);
     }
+  },
+
+  // 執行階段工作:桌面走真實 IPC;mock 走演示轉換
+  runStage: (id) => {
+    const tf = getTaskflow();
+    const dir = get().currentProject;
+    if (!tf || !dir) { get().mockTransition(id); return; }
+    set({ stages: patchStage(get().stages, id, 'running') });
+    (async () => {
+      try {
+        if (id === 2) {
+          const spec = await tfCall(() => tf.generateSpec(dir, get().reqText));
+          get().hydrateSpec(spec);
+          const cx = await tfCall(() => tf.assessComplexity(get().collectSpec()));
+          if (cx && cx.gatePlan) set({ complexityInfo: cx as unknown as ComplexityInfo, gatePlan: cx.gatePlan as Record<number, GateMode> });
+          set({ activeStage: 2, stages: patchStage(get().stages, 1, 'done').map((s) => (s.id === 2 ? { ...s, status: 'review' } : s)) });
+          get().chatAI('規格生成完成 — 請確認五塊內容。');
+        } else if (id === 3) {
+          await tfCall(() => tf.generateUI(dir));
+          const srv = await tfCall(() => tf.serveUI(dir));
+          set({ uiPreviewUrl: srv.url, stages: patchStage(get().stages, 3, 'review') });
+          get().chatAI('UI 預覽已生成 — 點擊元素微調後確認。');
+        } else if (id === 4) {
+          const r = await tfCall(() => tf.generateCode(dir));
+          const tree = await tfCall(() => tf.tree(dir));
+          const contents: Record<string, string> = {};
+          for (const f of tree.slice(0, 20)) { try { contents[f] = await tf.readFile(dir, f); } catch { /* 跳過 */ } }
+          set({ fileContents: contents, curFile: tree[0] || 'server.js', stages: patchStage(get().stages, 4, 'review') });
+          get().chatAI(`已生成 ${r.written.length} 個文件 — ${r.contract.length ? '契約缺失:' + r.contract.join(',') : '契約檢查通過 ✓'}`);
+        } else if (id === 5) {
+          await tfCall(() => tf.generateTests(dir));
+          const tr = await tfCall(() => tf.runTests(dir));
+          set({ testReal: tr as TestResult, stages: patchStage(get().stages, 5, 'review') });
+          get().chatAI(`測試完成:${tr.pass} pass / ${tr.fail} fail。`);
+        } else if (id === 6) {
+          const r = await tfCall(() => tf.reviewCode(dir));
+          const rr = r as { findings?: unknown[]; static?: unknown };
+          set({ realFindings: (rr.findings || []) as Finding[], realStatic: (rr.static || null) as StaticResult | null, stages: patchStage(get().stages, 6, 'review') });
+          get().chatAI(`審查完成:${(rr.findings || []).length} 個問題。`);
+        }
+      } catch (e) {
+        get().showToast('執行失敗:' + ((e as Error).message || e));
+        set({ stages: patchStage(get().stages, id, 'review') });
+      }
+    })();
+  },
+
+  // mock 演示轉換:300ms 後轉 review + 填入演示資料
+  mockTransition: (id) => {
+    setTimeout(() => {
+      const patch: Partial<PipelineStore> = { stages: patchStage(get().stages, id, 'review') };
+      const chat: string[] = [];
+      if (id === 2) { patch.complexityInfo = { tier: 'M', score: 49, reasons: ['有認證(需登入/權限)', '多表關聯(外鍵)'], gatePlan: { 3: 'gate', 4: 'gate', 5: 'gate', 6: 'report' } }; patch.stages = patchStage(get().stages, 1, 'done').map((s) => (s.id === 2 ? { ...s, status: 'review' } : s)); chat.push('規格生成完成 — 請確認五塊內容(演示數據)。'); }
+      if (id === 3) { patch.uiPreviewUrl = 'mock://ui-preview'; chat.push('UI 預覽已生成 — 點擊元素可微調文字。'); }
+      if (id === 4) { chat.push('已生成全棧代碼 — 契約檢查通過 ✓'); }
+      if (id === 5) { patch.testReal = { ...MOCK_TESTS }; chat.push(`測試完成:${MOCK_TESTS.pass} pass / ${MOCK_TESTS.fail} fail(演示)。`); }
+      if (id === 6) { patch.realFindings = MOCK_FINDINGS.map((f) => ({ ...f })); patch.realStatic = { ok: true, checked: 12, errors: [] }; chat.push(`審查完成:靜態檢查 ✓、${MOCK_FINDINGS.length} 個 AI 審查問題(演示)。`); }
+      if (chat.length) patch.chatLog = [...get().chatLog, ...chat.map((text) => ({ who: 'ai' as const, text }))];
+      set(patch as PipelineStore);
+    }, 300);
+  },
+
+  // 重新分析(需求 → 規格)
+  reanalyze: () => {
+    set({ activeStage: 2, stages: patchStage(get().stages, 2, 'running') });
+    get().runStage(2);
+  },
+
+  // 把 generateSpec 結果灌入 store
+  hydrateSpec: (spec) => {
+    const s = spec as {
+      features?: { id: string; name: string; description: string; priority: string }[];
+      dataModels?: { table: string; fields: { name: string; type: string; constraints: string[]; fk: string; enumValues: string }[] }[];
+      apiContracts?: { method: string; path: string; request: unknown; response: Record<string, unknown>; auth: string }[];
+      techStack?: { selected: string; extraRequirement: string; options: { id: string; label: string; frontend: string; backend: string; db: string; auth: string }[] };
+      deployment?: { target: string; envVars: string[]; ciCd: boolean; options: { id: string; label: string; desc: string }[] };
+    };
+    set({
+      features: (s.features || []).map((f) => ({ id: f.id || '', name: f.name || '', desc: f.description || '', priority: f.priority || 'P1' })),
+      models: (s.dataModels || []).map((t) => ({ name: t.table || '', fields: (t.fields || []).map((f) => ({ name: f.name || '', type: f.type || 'string', cons: (f.constraints || []).map(normCons).filter(Boolean), fk: f.fk || '', enumVals: f.enumValues || '' })) })),
+      apis: (s.apiContracts || []).map((a) => ({ method: a.method || 'GET', path: a.path || '', req: JSON.stringify(a.request || {}), resp: Object.keys(a.response || {}).join('/'), auth: a.auth || '—' })),
+      stacks: (s.techStack?.options || []).map((o) => ({ id: o.id, label: o.label || o.id, frontend: o.frontend || '', backend: o.backend || '', db: o.db || '', auth: o.auth || '' })),
+      stackSel: s.techStack?.selected || 'fullstack-js',
+      stackExtra: s.techStack?.extraRequirement || '',
+      deploys: (s.deployment?.options || []).map((d) => ({ id: d.id, label: d.label || d.id, desc: d.desc || '' })),
+      deploySel: s.deployment?.target || 'local',
+      deployEnv: (s.deployment?.envVars || []).join('\n'),
+      deployCi: !!s.deployment?.ciCd,
+    });
+  },
+
+  // 重建 spec.json 形狀(供 saveSpec / assessComplexity)
+  collectSpec: () => {
+    const st = get();
+    const CONS_FULL: Record<string, string> = { pk: 'pk', nn: 'not null', uq: 'unique', def: 'default' };
+    return {
+      features: st.features.map((f) => ({ id: f.id, name: f.name, description: f.desc, priority: f.priority })),
+      dataModels: st.models.map((m) => ({ table: m.name, fields: m.fields.map((f) => ({ name: f.name, type: f.type, constraints: f.cons.map((c) => CONS_FULL[c] || c), fk: f.fk, enumValues: f.enumVals })) })),
+      apiContracts: st.apis.map((a) => ({ method: a.method, path: a.path, auth: a.auth === '—' ? 'none' : a.auth })),
+      techStack: { selected: st.stackSel, extraRequirement: st.stackExtra, options: st.stacks.map((x) => ({ id: x.id, label: x.label, frontend: x.frontend, backend: x.backend, db: x.db, auth: x.auth })), customStack: st.stackCustom },
+      deployment: { target: st.deploySel, options: st.deploys.map((d) => ({ id: d.id, label: d.label, desc: d.desc })), envVars: st.deployEnv.split('\n').map((x) => x.trim()).filter(Boolean), ciCd: st.deployCi },
+    };
   },
 
   rerunStage: (id) => {

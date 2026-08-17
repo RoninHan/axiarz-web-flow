@@ -2,7 +2,7 @@ import { usePipeline } from '../../store';
 import { EXAMPLES } from '../../mock-data';
 
 export default function RequirementStage() {
-  const { reqText, setReqText, fillExample, confirmStage } = usePipeline();
+  const { reqText, setReqText, fillExample, reanalyze } = usePipeline();
   return (
     <div className="body">
       <div className="req-label">需求描述</div>
@@ -21,7 +21,7 @@ export default function RequirementStage() {
         ))}
       </div>
       <div className="actions-row">
-        <button className="btn primary" onClick={() => confirmStage(1)}>確認需求</button>
+        <button className="btn primary" onClick={reanalyze}>重新分析</button>
         <span className="muted">確認後進入規格分析(演示:自動推進)</span>
       </div>
     </div>
