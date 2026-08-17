@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('taskflow', {
   saveTweaks: (dir, tweaks) => ipcRenderer.invoke('ui:save-tweaks', { dir, tweaks }),
   getOpenPencilStatus: () => ipcRenderer.invoke('openpencil:status'),
   importOpenPencilDesign: (dir) => ipcRenderer.invoke('openpencil:import-preview', dir),
+  analyzeOpenPencilDesign: (dir) => ipcRenderer.invoke('openpencil:analyze', dir),
   saveChanges: (dir, list) => ipcRenderer.invoke('change:save', { dir, list }),
   readChanges: (dir) => ipcRenderer.invoke('change:read', dir),
   saveJson: (dir, name, data) => ipcRenderer.invoke('json:save', { dir, name, data }),

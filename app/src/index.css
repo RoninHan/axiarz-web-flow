@@ -148,6 +148,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .openpencil-panel p { margin: 5px 0; }
 .openpencil-panel code, .openpencil-panel small { display: block; overflow-wrap: anywhere; }
 .openpencil-panel .btn { flex: none; }
+.design-metrics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.design-metrics span { padding: 3px 8px; border-radius: 6px; background: var(--panel); color: var(--muted); font-size: 11px; }
+.design-metrics span b { margin: 0; color: var(--text); }
+.design-metrics span.bad, .design-metrics span.bad b { color: var(--red); }
+.design-preview { margin-top: 10px; padding: 10px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; text-align: center; }
+.design-preview img { max-width: 100%; height: auto; }
 .mock-app { background: #F8FAFC; padding: 14px; min-height: 240px; }
 .mock-nav { font-size: 12px; color: var(--muted); padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
 .mock-board { display: flex; gap: 10px; }

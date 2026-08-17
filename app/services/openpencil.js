@@ -24,6 +24,25 @@ function resolveRuntime(options = {}) {
   return null;
 }
 
+function parseJSON(output) {
+  try { return JSON.parse(String(output || '').trim()); } catch { return null; }
+}
+
+async function runCLI(runtime, args, context = {}, options = {}) {
+  const result = await (options.runCommand || runCommand)({
+    cmd: runtime.node,
+    args: [runtime.runner, ...args],
+    cwd: options.cwd || path.dirname(runtime.cli),
+    timeoutMs: options.timeoutMs || 120000,
+    signal: context.signal,
+    registerCleanup: context.registerCleanup,
+    env: { OPENPENCIL_MCP_ROOT: options.projectDir || options.cwd, TASKFLOW_OPENPENCIL_CLI: runtime.cli },
+    onOutput: context.onOutput,
+  });
+  if (result.code !== 0) throw new Error(`OpenPencil ${args[0]} 失敗：${result.output.trim().slice(-1000)}`);
+  return result;
+}
+
 async function status(options = {}) {
   const runtime = resolveRuntime(options);
   if (!runtime) return { available: false, version: null, source: null, error: 'OpenPencil CLI 或 Node 22.19 運行時不可用' };
@@ -71,4 +90,37 @@ async function importPreview(projectDir, context = {}, options = {}) {
   return { path: '.taskflow/design/source.fig', bytes: fs.statSync(output).size, manifest };
 }
 
-module.exports = { resolveRuntime, status, importPreview };
+async function analyzeDesign(projectDir, context = {}, options = {}) {
+  const runtime = resolveRuntime(options);
+  if (!runtime) throw new Error('OpenPencil CLI 不可用，請先準備本地運行時');
+  const designDir = path.join(projectDir, '.taskflow', 'design');
+  const source = path.join(designDir, 'source.fig');
+  if (!fs.existsSync(source) || fs.statSync(source).size === 0) throw new Error('缺少 OpenPencil source.fig，請先生成可編輯設計');
+  const common = { ...options, cwd: designDir, projectDir };
+  const [infoResult, lintResult, colorsResult, typographyResult, spacingResult] = await Promise.all([
+    runCLI(runtime, ['info', source, '--json'], context, common),
+    runCLI(runtime, ['lint', source, '--json'], context, common),
+    runCLI(runtime, ['analyze', 'colors', source, '--json'], context, common),
+    runCLI(runtime, ['analyze', 'typography', source, '--json'], context, common),
+    runCLI(runtime, ['analyze', 'spacing', source, '--json'], context, common),
+  ]);
+  const preview = path.join(designDir, 'preview.png');
+  await runCLI(runtime, ['export', source, '--format', 'png', '--output', preview, '--scale', '1'], context, common);
+  const report = {
+    schemaVersion: 1,
+    tool: 'openpencil',
+    version: runtime.version,
+    analyzedAt: new Date().toISOString(),
+    design: '.taskflow/design/source.fig',
+    preview: '.taskflow/design/preview.png',
+    info: parseJSON(infoResult.output),
+    lint: parseJSON(lintResult.output),
+    colors: parseJSON(colorsResult.output),
+    typography: parseJSON(typographyResult.output),
+    spacing: parseJSON(spacingResult.output),
+  };
+  fs.writeFileSync(path.join(designDir, 'quality-report.json'), JSON.stringify(report, null, 2));
+  return { ...report, previewDataUrl: `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` };
+}
+
+module.exports = { resolveRuntime, status, importPreview, analyzeDesign, parseJSON };

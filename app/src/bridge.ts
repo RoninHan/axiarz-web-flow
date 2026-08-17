@@ -39,6 +39,7 @@ export interface TaskflowBridge {
   saveTweaks: (dir: string, tweaks: unknown[]) => Promise<void>;
   getOpenPencilStatus: () => Promise<{ available: boolean; version: string | null; source: string | null; error: string | null }>;
   importOpenPencilDesign: (dir: string) => Promise<{ path: string; bytes: number; manifest: Record<string, unknown> }>;
+  analyzeOpenPencilDesign: (dir: string) => Promise<{ previewDataUrl: string; info: { pages?: number; totalNodes?: number; fonts?: string[] } | null; lint: { errorCount?: number; warningCount?: number; infoCount?: number; messages?: unknown[] } | null }>;
   saveChanges: (dir: string, list: string[]) => Promise<void>;
   readChanges: (dir: string) => Promise<string[]>;
   saveJson: (dir: string, name: string, data: unknown) => Promise<void>;

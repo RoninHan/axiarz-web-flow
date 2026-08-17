@@ -33,6 +33,7 @@
 - 規格 JSON 解析失敗時自動發起一次修復；提供 `smoke:spec` 使用桌面已保存配置驗證真實規格生成且不輸出 API key。
 - UI 確認新增 OpenPencil 設計層：檢測內置 CLI，將已生成 HTML/CSS 轉為可編輯 `.fig` 節點樹，並保存版本與來源 manifest。
 - OpenPencil 0.14.0 作為獨立打包資源鎖定，復用 Node 22.19 子進程；以最小文件 API 兼容層處理上游 CLI 的 Bun 調用，不載入主進程。
+- OpenPencil 設計轉換後自動執行 info、lint、顏色、字體與間距分析，保存結構化質量報告並導出 PNG；UI 確認頁展示節點、錯誤、警告、字體數與設計預覽。
 
 ### 修復
 - 桌面新項目不再展示功能、模型、API 與代碼 Mock；規格生成期間改為 Skeleton，無真實規格時顯示明確空狀態，瀏覽器演示模式仍保留示例數據。
@@ -54,7 +55,7 @@
 ### 工程
 - `start`、`dist` 自動建置/驗證 React 渲染器；CI 加入 typecheck、Vite build 與 Electron smoke。
 - 冒煙測試缺少 `build/index.html` 時改為失敗，不再靜默跳過。
-- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離、LLM 可觀測性與 OpenPencil 適配回歸測試，單元測試增至 79 項、桌面冒煙增至 26 項。
+- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離、LLM 可觀測性與 OpenPencil 適配/質量分析回歸測試，單元測試增至 80 項、桌面冒煙維持 26 項。
 
 ## [0.1.0] - 2026-08-14
 
