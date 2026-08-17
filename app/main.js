@@ -29,9 +29,9 @@ function createWindow(){
       webviewTag: true,   // 階段 3 UI 真渲染用
     },
   });
-  // 雙軌載入:預設舊版 vanilla renderer;TASKFLOW_REACT=1 且存在 React 建置時載 React 版
+  // React 渲染器為默認:build/ 存在即載 React 版;否則回退舊版 vanilla(遷移過渡)
   const reactEntry = path.join(__dirname, 'build', 'index.html');
-  const useReact = process.env.TASKFLOW_REACT === '1' && fs.existsSync(reactEntry);
+  const useReact = fs.existsSync(reactEntry);
   win.loadFile(useReact ? reactEntry : path.join(__dirname, '..', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // 冒煙測試:TF_SMOKE=1 時載入成功即退出

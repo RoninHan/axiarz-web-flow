@@ -5,6 +5,11 @@
 ## [0.1.0] - 2026-08-14
 
 ### 新增
+- 渲染器遷移 React(`app/src/`):Vite + React 19 + TypeScript + Zustand;五階段完成(構建鏈/狀態機/六面板/對話串流/桌面 IPC 回歸)
+- 後端分層架構(Controller/Service/Model/Routes)與多技術棧(Node/Express + Python/FastAPI)
+- UI 確認三連改(四欄微調 / UI 預覽作為前端基準 / webview 修復)
+- AI Coding 工程化強化(.gitignore/schema.sql/seed.js/完整 README)
+- Stage 5/6 深度打磨(靜態檢查 + 測試冒煙)
 - Phase 1 核心鏈路:選專案 → 需求 → 規格 → 代碼 → 契約 → 本機預覽 → docs → 續跑
 - 引擎抽象層(`engine.js`):自建 prompt 與 pi RPC 子進程,預設「自動路由」
 - pi 子進程 client(`pi-rpc.js`):JSONL over stdio + 隔離 agentDir + exit/dispose 兜底

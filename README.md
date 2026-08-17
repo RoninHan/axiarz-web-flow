@@ -49,11 +49,14 @@
 ```bash
 cd app
 npm install          # 首次
-npm start            # 啟動桌面應用
-npm test             # 單元測試(22 例)
-npm run smoke        # 真機冒煙驗證(無需 API key)
+npm run build:web    # 建置 React 渲染器(輸出 build/)
+npm start            # 啟動桌面應用(React 版默認;build/ 不存在時回退舊版 vanilla)
+npm test             # 單元測試(29 例)
+npm run smoke        # 真機冒煙驗證(25 例,無需 API key)
 npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
 ```
+
+> 渲染器已遷移 React(`app/src/`),Vite 建置產物在 `app/build/`;舊版 vanilla `index.html` 保留作回退,待真機驗證後刪除(見 REACT-MIGRATION.md)。
 
 瀏覽器演示模式(無 Electron,mock 流程):直接打開 `index.html`。
 
