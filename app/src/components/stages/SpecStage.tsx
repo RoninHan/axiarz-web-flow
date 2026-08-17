@@ -9,29 +9,6 @@ const TABS: [string, string][] = [
 ];
 
 const CONS: Record<string, string> = { pk: '主鍵', nn: '非空', uq: '唯一', def: '默認 now()' };
-const TIER_NAME: Record<string, string> = { S: '輕量', M: '標準', L: '完整' };
-
-function ComplexityBanner() {
-  const { complexityInfo, overrideComplexity, resetComplexity } = usePipeline();
-  if (!complexityInfo) return null;
-  const reasons = (complexityInfo.reasons || []).join('、');
-  const autoCount = Object.values(complexityInfo.gatePlan).filter((m) => m !== 'gate').length;
-  return (
-    <div className="cx-banner">
-      <span className="tag cx">{TIER_NAME[complexityInfo.tier] || complexityInfo.tier}模式</span>
-      <span className="muted" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {reasons || '—'}
-        {autoCount ? ` — ${autoCount} 個階段自動完成` : ''}
-      </span>
-      {complexityInfo.override ? (
-        <button className="btn small" onClick={resetComplexity}>恢復自動判定</button>
-      ) : complexityInfo.tier === 'S' ? (
-        <button className="btn small" onClick={() => overrideComplexity('M')}>改為標準流程</button>
-      ) : null}
-    </div>
-  );
-}
-
 function FeatureTable() {
   const { features, updateFeature } = usePipeline();
   return (
@@ -125,7 +102,7 @@ function StackPicker() {
   const { stacks, stackSel, selectStack } = usePipeline();
   return (
     <div className="stack-grid">
-      {stacks.map((s) => (
+      {stacks.filter((s) => s.id === 'fullstack-js').map((s) => (
         <div
           key={s.id}
           className={`stack-opt ${s.id === stackSel ? 'sel' : ''}`}
@@ -143,10 +120,10 @@ function StackPicker() {
 }
 
 function DeployPicker() {
-  const { deploys, deploySel, selectDeploy, deployEnv, setDeployEnv, deployCi, setDeployCi } = usePipeline();
+  const { deploys, deploySel, selectDeploy, deployEnv, setDeployEnv } = usePipeline();
   return (
     <div className="stack-grid">
-      {deploys.map((d) => (
+      {deploys.filter((d) => d.id === 'local').map((d) => (
         <div
           key={d.id}
           className={`stack-opt ${d.id === deploySel ? 'sel' : ''}`}
@@ -160,10 +137,7 @@ function DeployPicker() {
         <b>環境變數</b>
         <textarea value={deployEnv} onChange={(e) => setDeployEnv(e.target.value)} rows={3} />
       </div>
-      <label className="ci-row">
-        <input type="checkbox" checked={deployCi} onChange={(e) => setDeployCi(e.target.checked)} />
-        CI/CD 自動部署
-      </label>
+      <div className="muted">MVP 階段固定為本機運行；部署與 CI/CD 將在核心生成鏈路穩定後開放。</div>
     </div>
   );
 }
@@ -172,7 +146,6 @@ export default function SpecStage() {
   const { specTab, setSpecTab } = usePipeline();
   return (
     <div className="body">
-      <ComplexityBanner />
       <div className="tabs">
         {TABS.map(([id, name]) => (
           <div key={id} className={`tab ${specTab === id ? 'active' : ''}`} onClick={() => setSpecTab(id)}>

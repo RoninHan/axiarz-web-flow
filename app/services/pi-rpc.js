@@ -2,9 +2,10 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { PRESETS } = require('./llm');
+const { resolvePiRuntime } = require('./pi-runtime');
 
 // pi 可執行檔:打包版可指到內建 pi,否則用 PATH 上的 pi(需系統 Node >= 22.19)
-const PI_BIN = process.env.TASKFLOW_PI_BIN || 'pi';
+function piRuntime() { return resolvePiRuntime({ resourcesPath: process.resourcesPath }); }
 
 // 隔離用:為 TaskFlow 建乾淨 pi 設定目錄(不載入用戶個人 packages)
 // 返回 agentDir 路徑
@@ -35,14 +36,15 @@ function ensureAgentDir(userData, settings) {
 
 // pi --mode rpc 子進程 client(JSONL over stdio)
 // 用法: const pi = startPi({ cwd, provider, model, apiKey, agentDir, onEvent }); await pi.prompt(text); pi.dispose();
-function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 300000 }) {
-  const args = ['--mode', 'rpc', '--no-session'];
+function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 300000, signal, registerCleanup }) {
+  const runtime = piRuntime();
+  const args = [...runtime.prefixArgs, '--mode', 'rpc', '--no-session'];
   if (provider) args.push('--provider', provider);
   if (model) args.push('--model', model);
   const env = { ...process.env };
   if (agentDir) env.PI_CODING_AGENT_DIR = agentDir;
   if (apiKey) { env.TASKFLOW_LLM_KEY = apiKey; env.ANTHROPIC_API_KEY = apiKey; }
-  const child = spawn(PI_BIN, args, { cwd: cwd || process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], env });
+  const child = spawn(runtime.bin, args, { cwd: cwd || process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], env });
 
   let buf = '';
   let pending = null;   // { resolve, reject, text, timer }
@@ -78,6 +80,12 @@ function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 
   child.stderr.on('data', () => {});
   child.on('error', (e) => { exited = true; rejectPending(e); });
   child.on('exit', (code) => { exited = true; rejectPending(new Error('pi 進程已退出 code=' + code)); });
+  const cancel = () => {
+    rejectPending(signal && signal.reason ? signal.reason : new Error('工作已取消'));
+    try { child.kill(); } catch {}
+  };
+  if (signal) signal.addEventListener('abort', cancel, { once: true });
+  const unregister = registerCleanup ? registerCleanup(cancel) : () => {};
 
   return {
     prompt(text) {
@@ -93,6 +101,8 @@ function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 
       });
     },
     dispose() {
+      unregister();
+      if (signal) signal.removeEventListener('abort', cancel);
       rejectPending(new Error('pi 已停止'));
       try { child.stdin.end(); } catch {}
       setTimeout(() => { try { child.kill(); } catch {} }, 300);
@@ -100,4 +110,4 @@ function startPi({ cwd, provider, model, apiKey, agentDir, onEvent, timeoutMs = 
   };
 }
 
-module.exports = { startPi, ensureAgentDir, PI_BIN };
+module.exports = { startPi, ensureAgentDir, piRuntime };

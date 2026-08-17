@@ -1,23 +1,18 @@
-const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { runCommand } = require('./runner');
 
 // 執行 tests/ 下的測試並解析 pass/fail(依技術棧命令)
-function runTests(dir, timeoutMs = 90000, stack) {
+async function runTests(dir, timeoutMs = 90000, stack, context = {}) {
   const testsDir = path.join(dir, 'tests');
   if (!fs.existsSync(testsDir)) throw new Error('缺少 tests/ 目錄 — 請先生成測試');
   const isPy = !!(stack && stack.lang === 'python');
   const cmd = isPy ? 'pytest' : process.execPath;
   const args = isPy ? ['-q'] : ['--test'];
-  return new Promise((resolve, reject) => {
-    const proc = spawn(cmd, args, { cwd: dir, shell: process.platform === 'win32' });
-    let out = '';
-    proc.stdout.on('data', (d) => { out += d; });
-    proc.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => { proc.kill(); reject(new Error('測試逾時')); }, timeoutMs);
-    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
-    proc.on('exit', (code) => {
-      clearTimeout(timer);
+  const sandbox = context.sandbox ? { image: isPy ? 'python:3.12-alpine' : 'node:22-alpine', ...context.sandbox } : undefined;
+  const result = await runCommand({ cmd, args, cwd: dir, timeoutMs, signal: context.signal, registerCleanup: context.registerCleanup, sandbox });
+  const out = result.output;
+  const code = result.code;
       let pass = 0, fail = 0;
       if (isPy) {
         const mPass = out.match(/(\d+)\s+passed/);
@@ -28,9 +23,7 @@ function runTests(dir, timeoutMs = 90000, stack) {
         pass = +(out.match(/#\s*pass\s+(\d+)/) || [])[1] || 0;
         fail = +(out.match(/#\s*fail\s+(\d+)/) || [])[1] || 0;
       }
-      resolve({ pass, fail, code, output: out.slice(-4000) });
-    });
-  });
+  return { pass, fail, code, output: out.slice(-4000) };
 }
 
 module.exports = { runTests };

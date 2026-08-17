@@ -62,6 +62,58 @@ function testComplexity() {
   check('複雜度 含認證→非S(硬規則)', assessComplexity(auth).tier !== 'S');
 }
 
+function testPiRuntime() {
+  try {
+    const { spawnSync } = require('child_process');
+    const { resolvePiRuntime } = require('./services/pi-runtime');
+    const runtime = resolvePiRuntime({ resourcesPath: process.resourcesPath });
+    const result = spawnSync(runtime.bin, [...runtime.prefixArgs, '--version'], { encoding: 'utf8', timeout: 10000 });
+    check('pi 內置運行時可啟動', result.status === 0 && /0\.84\.2/.test(result.stdout), `${runtime.source} · ${String(result.stdout || '').trim()}`);
+  } catch (e) { check('pi 內置運行時可啟動', false, e.message); }
+}
+
+async function testHttpContract() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-http-contract-'));
+  fs.writeFileSync(path.join(dir, 'server.js'), `const http=require('http');const json=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))};http.createServer((req,res)=>{if(req.url==='/api/auth/register')return json(res,201,{id:'user-1'});if(req.url==='/api/auth/login')return json(res,200,{token:'smoke-token'});const ok=req.headers.authorization==='Bearer smoke-token';if(req.url==='/api/projects'&&req.method==='POST')return ok?json(res,201,{id:'project-42'}):json(res,401,{error:'unauthorized'});if(req.url==='/api/projects/project-42')return ok?json(res,200,{id:'project-42'}):json(res,401,{error:'unauthorized'});res.writeHead(200);res.end('ok')}).listen(process.env.PORT,'127.0.0.1');`);
+  const spec = { apiContracts: [
+    { method: 'GET', path: '/api/projects/:projectId', auth: 'member', response: { 200: { id: 'string' }, 401: { error: 'string' } } },
+    { method: 'POST', path: '/api/auth/login', auth: 'none', request: { email: 'string', password: 'string' }, response: { 200: { token: 'string' } } },
+    { method: 'POST', path: '/api/auth/register', auth: 'none', request: { email: 'string', password: 'string' }, response: { 201: { id: 'string' } } },
+    { method: 'POST', path: '/api/projects', auth: 'member', request: { name: 'string' }, response: { 201: { id: 'string' }, 401: { error: 'string' } } },
+  ] };
+  try {
+    const { runHttpContract } = require('./services/http-contract');
+    const { contractJUnit, contractSarif } = require('./services/report-format');
+    const report = await runHttpContract(dir, spec, { lang: 'node' });
+    check('真 HTTP 認證與依賴契約探測', report.pass === 6 && report.fail === 0 && report.auth.tokenCaptured && report.resources.projectId === 'project-42', `${report.pass}/${report.pass + report.fail}`);
+    const junit = contractJUnit(report);
+    const sarif = contractSarif(report);
+    check('HTTP 契約標準報告可生成', junit.includes('<testsuite') && sarif.version === '2.1.0' && sarif.runs.length === 1);
+  } catch (e) { check('真 HTTP 認證與依賴契約探測', false, e.message); }
+}
+
+async function testTenantIsolation() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-tenant-contract-'));
+  fs.writeFileSync(path.join(dir, 'server.js'), `const http=require('http');const json=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))};http.createServer((req,res)=>{const auth=req.headers.authorization;if(!auth)return json(res,401,{error:'unauthorized'});if(req.url==='/api/projects'&&req.method==='POST')return json(res,201,{id:'tenant-a-project'});if(req.url==='/api/projects'&&req.method==='GET')return json(res,200,{items:auth==='Bearer tenant-a-token'?[{id:'tenant-a-project'}]:[]});if(req.url==='/api/projects/tenant-a-project'&&auth==='Bearer tenant-b-token')return json(res,404,{error:'not found'});if(req.url==='/api/projects/tenant-a-project')return json(res,200,{id:'tenant-a-project'});return json(res,404,{error:'not found'})}).listen(process.env.PORT,'127.0.0.1');`);
+  const spec = { features: [{ name: 'multi-tenant projects' }], apiContracts: [
+    { method: 'POST', path: '/api/projects', auth: 'member', request: { name: 'string' }, response: { 201: { id: 'string' }, 401: { error: 'string' } } },
+    { method: 'GET', path: '/api/projects', auth: 'member', response: { 200: { items: 'array' }, 401: { error: 'string' } } },
+    { method: 'GET', path: '/api/projects/:projectId', auth: 'member', response: { 200: { id: 'string' }, 401: { error: 'string' }, 404: { error: 'string' } } },
+    { method: 'PATCH', path: '/api/projects/:projectId', auth: 'member', request: { name: 'string' }, response: { 200: { id: 'string' }, 401: { error: 'string' }, 404: { error: 'string' } } },
+  ] };
+  try {
+    const { runHttpContract } = require('./services/http-contract');
+    const report = await runHttpContract(dir, spec, { lang: 'node' }, { actors: [
+      { role: 'member', tenantId: 'tenant-a', token: 'tenant-a-token', register: false },
+      { role: 'member', tenantId: 'tenant-b', token: 'tenant-b-token', register: false },
+    ] });
+    const read = report.results.find((result) => result.scenario === 'cross_tenant_read');
+    const list = report.results.find((result) => result.scenario.startsWith('cross_tenant_list'));
+    const write = report.results.find((result) => result.scenario === 'cross_tenant_write');
+    check('真 HTTP 跨租戶讀/列表/寫入隔離', report.fail === 0 && read?.status === 404 && list?.ok && write?.status === 404, `${read?.status}/${list?.status}/${write?.status}`);
+  } catch (e) { check('真 HTTP 跨租戶隔離', false, e.message); }
+}
+
 /* ---------- ② 渲染層載入(mock 模式,無 preload) ---------- */
 function loadRenderer(win, opts) {
   return new Promise((resolve, reject) => {
@@ -82,8 +134,9 @@ function loadRenderer(win, opts) {
 /* ---------- React 建置載入 ---------- */
 async function testReactBuild() {
   const entry = path.join(__dirname, 'build', 'index.html');
-  if (!fs.existsSync(entry)) { check('React 建置載入', true, '無 build/(未建置,跳過)'); return; }
-  const win = new BrowserWindow({ show: false, width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true } });
+  if (!fs.existsSync(entry)) { check('React 建置載入', false, '缺少 build/index.html，請先執行 npm run build:web'); return; }
+  // React UI 行為測試刻意不載 preload，確保走瀏覽器 mock 分支；真 IPC 另由 testIpcBridge 驗證。
+  const win = new BrowserWindow({ show: false, width: 1280, height: 820, webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   const errors = [];
   win.webContents.on('console-message', (event, level, message) => {
     const lvl = typeof level === 'number' ? level : (event && event.level);
@@ -145,6 +198,8 @@ function registerSmokeHandlers() {
   ipcMain.handle('webview-preload', () => path.join(__dirname, 'webview-preload.js'));
   ipcMain.handle('project:list', () => []);
   ipcMain.handle('spec:read', () => null);
+  ipcMain.handle('workflow:get', () => ({ schemaVersion: 1, projectId: 'smoke', revision: 0, activeStage: 1, stages: { 1: 'review', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle', 6: 'idle' }, attempts: {}, currentJob: null }));
+  ipcMain.handle('workflow:command', (_e, { command }) => ({ state: { schemaVersion: 1, projectId: 'smoke', revision: 1, activeStage: command.stageId || 1, stages: { 1: 'review', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle', 6: 'idle' }, attempts: {}, currentJob: null }, event: {} }));
   ipcMain.handle('demo:open', () => {});
 }
 
@@ -171,6 +226,9 @@ app.whenReady().then(async () => {
   testSettings();
   testProject();
   testComplexity();
+  testPiRuntime();
+  await testHttpContract();
+  await testTenantIsolation();
   await testReactBuild();
   registerSmokeHandlers();
   await testIpcBridge();

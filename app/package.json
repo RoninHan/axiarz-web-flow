@@ -9,14 +9,18 @@
   },
   "homepage": "https://github.com/taskflow/taskflow",
   "scripts": {
+    "prestart": "npm run build:web",
     "start": "electron .",
     "test": "node --test",
     "smoke": "electron smoke.cjs",
     "smoke:llm": "electron smoke-llm.cjs",
+    "predist": "npm run verify && npm run vendor:pi",
     "dist": "electron-builder",
     "dev:web": "vite",
     "build:web": "vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm test && npm run build:web",
+    "vendor:pi": "npm install --prefix resources/pi-runtime --omit=dev --no-audit --no-fund"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",
@@ -25,6 +29,7 @@
     "@vitejs/plugin-react": "^6.0.5",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
+    "typescript": "^5.9.3",
     "vite": "^8.2.1"
   },
   "build": {
@@ -35,7 +40,15 @@
       "preload.js",
       "webview-preload.js",
       "services/**/*",
+      "packages/**/*",
       "build/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/pi-runtime",
+        "to": "pi-runtime",
+        "filter": ["package.json", "package-lock.json", "node_modules/**/*"]
+      }
     ],
     "mac": {
       "target": "dmg",

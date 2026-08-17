@@ -2,6 +2,7 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { resolveIn } = require('./pathutil');
+const { initialProjectState } = require('./stateutil');
 
 const STATE_DIR = '.taskflow';
 
@@ -20,9 +21,10 @@ function openProject(dir) {
   fs.mkdirSync(path.join(dir, STATE_DIR), { recursive: true });
   addRecent(dir);
   const stateFile = path.join(dir, STATE_DIR, 'state.json');
-  let state = {};
+  let state = null;
   try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
-  if (!state.stage) state = { stage: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  // renderer 新版狀態使用 activeStage/statuses，不能再以舊欄位 stage 判斷後覆蓋續跑資料。
+  state = initialProjectState(state);
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
   fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
   const p0 = path.join(dir, 'docs', '00-project.md');

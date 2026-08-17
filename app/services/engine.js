@@ -4,7 +4,7 @@ const { spawnSync } = require('child_process');
 const { generateCode: promptCode } = require('./generate');
 const { contractCheck } = require('./contract');
 const { generateTests: promptTests, reviewCode: promptReview } = require('./llm');
-const { startPi, ensureAgentDir, PI_BIN } = require('./pi-rpc');
+const { startPi, ensureAgentDir, piRuntime } = require('./pi-rpc');
 const { readSettings } = require('./settings');
 const project = require('./project');
 
@@ -17,7 +17,8 @@ let piAvailableCache = null;
 function piAvailable() {
   if (piAvailableCache !== null) return piAvailableCache;
   try {
-    const r = spawnSync(PI_BIN, ['--version'], { timeout: 3000, stdio: 'ignore' });
+    const runtime = piRuntime();
+    const r = spawnSync(runtime.bin, [...runtime.prefixArgs, '--version'], { timeout: 3000, stdio: 'ignore' });
     piAvailableCache = r.status === 0;
   } catch { piAvailableCache = false; }
   return piAvailableCache;
@@ -41,10 +42,10 @@ function userDataDir() {
 }
 
 // 統一建 pi 子進程:隔離 agentDir(不載入用戶 packages)+ 橋接 TaskFlow 的 provider/model/apiKey
-function spawnPi(dir) {
+function spawnPi(dir, context = {}) {
   const s = readSettings() || {};
   const agentDir = ensureAgentDir(userDataDir(), s);
-  return startPi({ cwd: dir, provider: s.provider, model: s.model, apiKey: s.apiKey, agentDir, onEvent: piLog });
+  return startPi({ cwd: dir, provider: s.provider, model: s.model, apiKey: s.apiKey, agentDir, onEvent: piLog, signal: context.signal, registerCleanup: context.registerCleanup });
 }
 
 const CODE_PROMPT = (spec) => `你是全棧工程師。依 .taskflow/spec.json 在「目前專案資料夾」生成完整可運行的 app,生成後自行 npm install 並啟動確認可跑,再停止伺服器:
@@ -65,8 +66,8 @@ const TEST_PROMPT = (spec) => `你是測試工程師。依 .taskflow/spec.json �
 spec.json:
 ${JSON.stringify(spec, null, 2)}`;
 
-async function generateCode(dir) {
-  if (!usePiFor('code')) return promptCode(dir);
+async function generateCode(dir, context = {}) {
+  if (!usePiFor('code')) return promptCode(dir, undefined, undefined, context);
   const spec = project.readSpec(dir);
   if (!spec) throw new Error('缺少 .taskflow/spec.json — 請先完成規格確認');
   const MAX_ROUNDS = 3;
@@ -76,7 +77,7 @@ async function generateCode(dir) {
     const prompt = rounds === 1
       ? CODE_PROMPT(spec)
       : CODE_PROMPT(spec) + `\n\n上次生成缺失以下項目,請在現有代碼上補齊(不要重寫全部):\n${contract.map(i => '- ' + i).join('\n')}`;
-    const pi = spawnPi(dir);
+    const pi = spawnPi(dir, context);
     try { await pi.prompt(prompt); } finally { pi.dispose(); }
     contract = contractCheck(dir, spec);
     if (!contract.length) break;
@@ -84,18 +85,18 @@ async function generateCode(dir) {
   return { written: project.tree(dir), contract, rounds };
 }
 
-async function generateTests(dir, spec) {
-  if (!usePiFor('test')) return promptTests(spec);
-  const pi = spawnPi(dir);
+async function generateTests(dir, spec, context = {}) {
+  if (!usePiFor('test')) return promptTests(spec, undefined, context);
+  const pi = spawnPi(dir, context);
   try { await pi.prompt(TEST_PROMPT(spec)); } finally { pi.dispose(); }
   const fp = path.join(dir, 'tests', 'api.test.js');
   return { files: fs.existsSync(fp) ? { 'api.test.js': fs.readFileSync(fp, 'utf8') } : {} };
 }
 
-async function reviewCode(dir, files, spec) {
-  if (!usePiFor('review')) return promptReview({ files, spec });
+async function reviewCode(dir, files, spec, context = {}) {
+  if (!usePiFor('review')) return promptReview({ files, spec }, undefined, context);
   const body = files.map((f) => `--- ${f.path} ---\n${f.content}`).join('\n\n').slice(0, 40000);
-  const pi = spawnPi(dir);
+  const pi = spawnPi(dir, context);
   let text = '';
   try {
     const r = await pi.prompt(`你是資深全棧代碼審查員。審查下列代碼與 spec,只輸出 JSON(不要 markdown):{"findings":[{"severity":"high|mid|low","file":"相對路徑","line":"行號","desc":"問題與建議(中文)"}]},最多 8 條,高→低排序。
@@ -123,13 +124,13 @@ const FIX_REVIEW_PROMPT = (findings) => `修復下列代碼審查問題,修完�
 審查問題:
 ${(findings || []).map((f) => `- [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.desc}`).join('\n')}`;
 
-async function fix(dir, kind, payload) {
+async function fix(dir, kind, payload, context = {}) {
   if (!usePiFor('fix')) {
     // prompt 引擎:顯式注入修復上下文(不再依賴呼叫方預先 saveJson)
     const inject = kind === 'test' ? { testOutput: payload } : { reviewFindings: payload };
-    return promptCode(dir, undefined, inject);
+    return promptCode(dir, undefined, inject, context);
   }
-  const pi = spawnPi(dir);
+  const pi = spawnPi(dir, context);
   try { await pi.prompt(kind === 'test' ? FIX_TEST_PROMPT(payload) : FIX_REVIEW_PROMPT(payload)); } finally { pi.dispose(); }
   return { written: project.tree(dir), contract: [], rounds: 1 };
 }

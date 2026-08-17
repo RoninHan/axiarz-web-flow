@@ -11,12 +11,25 @@ const { assessComplexity } = require('./services/complexity');
 const { resolveStack } = require('./services/stacks');
 const { staticCheck } = require('./services/static-check');
 const { runTests } = require('./services/tests');
+const { runHttpContract } = require('./services/http-contract');
+const { contractJUnit, contractSarif } = require('./services/report-format');
+const { runWithRetries, saveHistory } = require('./services/contract-run');
+const { containerCommand } = require('./services/sandbox');
+const { isFatalPreviewLog } = require('./services/preview-util');
 const { readSettings, writeSettings } = require('./services/settings');
+const workflowStore = require('./packages/application/workflow-store');
+const { JobManager } = require('./packages/application/job-manager');
 
 let win;
 let previewProc = null;
 let previewWin = null;
+let previewContainer = null;
 let uiServer = null;
+const jobs = new JobManager();
+
+function jobContext(jobId, dir, stageId) {
+  return jobId ? jobs.ensure(jobId, { dir, stageId }) : {};
+}
 
 function createWindow(){
   win = new BrowserWindow({
@@ -46,6 +59,7 @@ app.whenReady().then(() => {
   setProgressHandler((ev) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+jobs.on('changed', (job) => { if (win && !win.isDestroyed()) win.webContents.send('job:event', job); });
 
 // 窗口菜單:Setting 開啟設定 modal
 function buildMenu() {
@@ -104,6 +118,13 @@ function freePort(start) {
 
 function stopPreview() {
   if (previewProc) { try { previewProc.kill(); } catch {} previewProc = null; }
+  if (previewContainer) {
+    try {
+      const cleanup = spawn(previewContainer.runtime, ['rm', '-f', previewContainer.name], { stdio: 'ignore' });
+      cleanup.unref();
+    } catch {}
+    previewContainer = null;
+  }
   if (previewWin && !previewWin.isDestroyed()) { previewWin.close(); previewWin = null; }
   stopUI();
 }
@@ -143,6 +164,9 @@ async function startPreview(dir) {
   const spec = project.readSpec(dir);
   const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
   const isPy = stack.lang === 'python';
+  const testData = project.readJson(dir, 'test-data');
+  const execution = testData && testData.execution;
+  const sandbox = execution && execution.preview ? execution : null;
   if (!fs.existsSync(path.join(dir, stack.depFile))) throw new Error(`專案內沒有 ${stack.depFile} — 請先完成代碼生成`);
   if (isPy) {
     logToUI('安裝依賴 pip install…');
@@ -153,43 +177,57 @@ async function startPreview(dir) {
   }
   const port = await freePort(3000);
   logToUI('啟動伺服器…');
-  let proc, readyMark;
-  if (isPy) {
-    proc = spawn('uvicorn', ['main:app', '--host', '127.0.0.1', '--port', String(port)], {
-      cwd: dir, env: { ...process.env }, shell: process.platform === 'win32',
-    });
-    readyMark = 'Uvicorn running on';
-  } else {
-    proc = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['start'], {
-      cwd: dir, env: { ...process.env, PORT: String(port) }, shell: process.platform === 'win32',
-    });
-    readyMark = 'listening on';
+  const cmd = isPy ? 'uvicorn' : (process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  const args = isPy ? ['main:app', '--host', sandbox ? '0.0.0.0' : '127.0.0.1', '--port', String(port)] : ['start'];
+  const containerName = `taskflow-preview-${process.pid}-${port}`;
+  const command = sandbox
+    ? containerCommand(cmd, args, dir, { image: isPy ? 'python:3.12-alpine' : 'node:22-alpine', ...sandbox, network: 'bridge', publish: [`127.0.0.1:${port}:${port}`], env: { PORT: String(port) }, name: containerName })
+    : { cmd, args, sandboxed: false };
+  if (command.warning) logToUI(`[sandbox] ${command.warning}\n`);
+  if (command.sandboxed) {
+    previewContainer = { runtime: command.runtime, name: containerName };
+    logToUI(`[sandbox] 預覽使用 ${command.runtime} / ${command.image}\n`);
   }
+  const proc = spawn(command.cmd, command.args, { cwd: dir, env: { ...process.env, PORT: String(port) }, shell: process.platform === 'win32' && !command.sandboxed });
   previewProc = proc;
   const url = `http://127.0.0.1:${port}`;
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('伺服器啟動逾時(20s)')), 20000);
-    const onData = (d) => {
-      const s = String(d);
-      logToUI(s);
-      if (s.includes(readyMark)) {
-        clearTimeout(t);
+    let settled = false;
+    const t = setTimeout(() => { clearInterval(poll); stopPreview(); reject(new Error('伺服器啟動逾時(20s)')); }, 20000);
+    const poll = setInterval(async () => {
+      if (settled) return;
+      try {
+        const response = await fetch(url);
+        if (!response.ok) return;
+        settled = true;
+        clearTimeout(t); clearInterval(poll);
         previewWin = new BrowserWindow({ width: 1200, height: 820, title: `TaskFlow 預覽 — ${url}` });
         previewWin.loadURL(url);
         previewWin.on('closed', () => { previewWin = null; });
-        resolve(url);
-      }
-      if (/error|EADDRINUSE/i.test(s) && !s.includes('ExperimentalWarning')) {
-        clearTimeout(t);
+        resolve({ url, sandbox: { enabled: !!command.sandboxed, runtime: command.runtime || null, image: command.image || null, warning: command.warning || null } });
+      } catch {}
+    }, 250);
+    const onData = (d) => {
+      const s = String(d);
+      logToUI(s);
+      if (isFatalPreviewLog(s)) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(t); clearInterval(poll);
         stopPreview();
         reject(new Error(s.trim().slice(0, 200)));
       }
     };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
-    proc.on('exit', (c) => { clearTimeout(t); stopPreview(); reject(new Error('伺服器已退出 code=' + c)); });
+    proc.on('exit', (c) => {
+      clearTimeout(t); clearInterval(poll); stopPreview();
+      if (!settled) { settled = true; reject(new Error('伺服器已退出 code=' + c)); }
+    });
   });
 }
+
+app.on('before-quit', stopPreview);
 
 /* ---------- IPC ---------- */
 
@@ -204,6 +242,33 @@ ipcMain.handle('project:tree', (_e, dir) => project.tree(dir));
 ipcMain.handle('project:read', (_e, { dir, rel }) => project.readFile(dir, rel));
 ipcMain.handle('state:save', (_e, { dir, state }) => project.saveState(dir, state));
 ipcMain.handle('state:read', (_e, dir) => project.readState(dir));
+ipcMain.handle('workflow:get', (_e, { dir, recover }) => {
+  try {
+    const state = workflowStore.loadWorkflow(dir);
+    if (recover && Object.values(state.stages || {}).includes('running')) {
+      return workflowStore.dispatchWorkflow(dir, { type: 'INTERRUPT_RUNNING' }).state;
+    }
+    return state;
+  } catch (e) { return { error: e.message, code: e.code || 'WORKFLOW_READ_FAILED' }; }
+});
+ipcMain.handle('workflow:command', (_e, { dir, command }) => {
+  try {
+    const result = workflowStore.dispatchWorkflow(dir, command);
+    const jobId = result.state.currentJob && result.state.currentJob.id;
+    if (jobId && command.type === 'STAGE_READY') jobs.finish(jobId, 'passed');
+    if (jobId && command.type === 'FAIL_STAGE') jobs.finish(jobId, 'failed');
+    return result;
+  }
+  catch (e) { return { error: e.message, code: e.code || 'WORKFLOW_COMMAND_FAILED' }; }
+});
+ipcMain.handle('job:get', (_e, jobId) => jobs.get(jobId));
+ipcMain.handle('job:cancel', (_e, { dir, jobId, stageId }) => {
+  try {
+    const cancelled = jobs.cancel(jobId);
+    const state = workflowStore.dispatchWorkflow(dir, { type: 'CANCEL_STAGE', stageId }).state;
+    return { cancelled, state };
+  } catch (e) { return { error: e.message, code: e.code || 'JOB_CANCEL_FAILED' }; }
+});
 ipcMain.handle('spec:read', (_e, dir) => project.readSpec(dir));
 // 規格編輯落盤:保留 meta,並依當前 spec 重算複雜度
 ipcMain.handle('spec:save', (_e, { dir, spec }) => {
@@ -216,9 +281,9 @@ ipcMain.handle('spec:save', (_e, { dir, spec }) => {
 });
 
 // LLM:需求 → spec.json(寫入 .taskflow/spec.json);失敗返回 { error },避免 IPC 前綴洩漏
-ipcMain.handle('llm:spec', async (_e, { dir, requirement }) => {
+ipcMain.handle('llm:spec', async (_e, { dir, requirement, jobId }) => {
   try {
-    const spec = await generateSpec(requirement);
+    const spec = await generateSpec(requirement, undefined, jobContext(jobId, dir, 2));
     spec.meta = spec.meta || {};
     spec.meta.complexity = assessComplexity(spec);
     return project.writeSpec(dir, spec);
@@ -231,8 +296,8 @@ ipcMain.handle('complexity:assess', (_e, { spec }) => {
 });
 
 // LLM:spec.json → 全棧代碼(寫入專案資料夾根)
-ipcMain.handle('llm:code', async (_e, { dir }) => {
-  try { return await engine.generateCode(dir); } catch (e) { return { error: e.message }; }
+ipcMain.handle('llm:code', async (_e, { dir, jobId }) => {
+  try { return await engine.generateCode(dir, jobContext(jobId, dir, 4)); } catch (e) { return { error: e.message, code: e.code }; }
 });
 
 // docs/ 文檔落盤
@@ -240,7 +305,7 @@ ipcMain.handle('docs:write', (_e, { dir, name, md }) => project.writeDocs(dir, n
 
 // 本機預覽:安裝依賴 → 啟動伺服器 → 開預覽視窗;失敗返回 { error }
 ipcMain.handle('preview:start', async (_e, dir) => {
-  try { const url = await startPreview(dir); return { url }; } catch (e) { return { error: e.message }; }
+  try { return await startPreview(dir); } catch (e) { return { error: e.message }; }
 });
 ipcMain.handle('preview:stop', () => stopPreview());
 
@@ -252,12 +317,12 @@ ipcMain.handle('file:open-external', (_e, { dir, rel }) => {
 });
 
 // 階段 3:LLM 生成 UI 預覽 → 寫入 .taskflow/ui-preview/
-ipcMain.handle('llm:ui', async (_e, { dir }) => {
+ipcMain.handle('llm:ui', async (_e, { dir, jobId }) => {
   try {
     const spec = project.readSpec(dir);
     if (!spec) throw new Error('缺少規格 — 請先完成規格確認');
     const tweaks = project.readTweaks(dir);
-    const out = await generateUI(spec, tweaks);
+    const out = await generateUI(spec, tweaks, undefined, jobContext(jobId, dir, 3));
     const files = (out && out.files) || out;   // 兼容 {files:{...}} 與直接映射
     project.writeUI(dir, files);
     if (!fs.existsSync(path.join(dir, '.taskflow', 'ui-preview', 'index.html'))) throw new Error('生成結果缺少 index.html');
@@ -275,26 +340,49 @@ ipcMain.handle('json:read', (_e, { dir, name }) => project.readJson(dir, name));
 ipcMain.handle('webview-preload', () => path.join(__dirname, 'webview-preload.js'));
 
 // 階段 5:生成測試 → 執行;階段 6:代碼審查
-ipcMain.handle('llm:tests', async (_e, { dir }) => {
+ipcMain.handle('llm:tests', async (_e, { dir, jobId }) => {
   try {
     const spec = project.readSpec(dir);
     if (!spec) throw new Error('缺少規格 — 請先完成規格確認');
-    const out = await engine.generateTests(dir, spec);
+    const out = await engine.generateTests(dir, spec, jobContext(jobId, dir, 5));
     const files = (out && out.files) || out;
     project.writeTests(dir, files);
     return { written: Object.keys(files) };
   } catch (e) { return { error: e.message }; }
 });
-ipcMain.handle('test:run', async (_e, dir) => {
+ipcMain.handle('test:run', async (_e, payload) => {
   try {
+    const { dir, jobId } = typeof payload === 'string' ? { dir: payload, jobId: null } : payload;
+    const ctx = jobContext(jobId, dir, 5);
     const spec = project.readSpec(dir);
+    const testData = project.readJson(dir, 'test-data');
+    ctx.sandbox = testData && testData.execution ? testData.execution : { mode: 'prefer' };
     const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
     if (stack.lang !== 'python' && !fs.existsSync(path.join(dir, 'node_modules'))) {
       logToUI('安裝依賴 npm install…');
-      await run('npm', ['install', '--no-audit', '--no-fund'], dir);
+      const install = await require('./services/runner').runCommand({ cmd: 'npm', args: ['install', '--no-audit', '--no-fund'], cwd: dir, signal: ctx.signal, registerCleanup: ctx.registerCleanup, onOutput: logToUI });
+      if (install.code !== 0) throw new Error(install.output.slice(-500) || 'npm install 失敗');
     }
-    return await runTests(dir, 90000, stack);
+    return await runTests(dir, 90000, stack, ctx);
   } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('contract:http', async (_e, { dir, jobId }) => {
+  try {
+    const spec = project.readSpec(dir);
+    if (!spec) throw new Error('缺少規格 — 請先完成規格確認');
+    const stack = resolveStack(spec.techStack && spec.techStack.selected);
+    const testData = project.readJson(dir, 'test-data');
+    const retryConfig = testData && testData.contract && testData.contract.retries;
+    const execution = testData && testData.execution;
+    const context = { ...jobContext(jobId, dir, 5), actors: testData && testData.auth && testData.auth.actors, sandbox: execution && execution.http ? execution : undefined };
+    const report = await runWithRetries(() => runHttpContract(dir, spec, stack, context), retryConfig == null ? 1 : retryConfig);
+    const at = new Date().toISOString();
+    const history = saveHistory(dir, report);
+    project.saveJson(dir, 'http-contract-report', { ...report, at });
+    fs.writeFileSync(path.join(dir, '.taskflow', 'http-contract.junit.xml'), contractJUnit(report));
+    fs.writeFileSync(path.join(dir, '.taskflow', 'http-contract.sarif'), JSON.stringify(contractSarif(report), null, 2));
+    return { ...report, history };
+  } catch (e) { return { error: e.message, code: e.code }; }
 });
 // 審查輸入:讀取 spec + 採集代碼文件(供審查與回驗共用)
 // 依技術棧採集檔案(後端邏輯優先),避免字母序把入口/資料層擠出截斷範圍
@@ -328,17 +416,17 @@ function reviewInput(dir) {
   return { spec, files };
 }
 
-ipcMain.handle('fix:with-output', async (_e, { dir, output }) => {
+ipcMain.handle('fix:with-output', async (_e, { dir, output, jobId }) => {
   try {
     project.saveJson(dir, 'test-fix', { output });
-    return await engine.fix(dir, 'test', output);
+    return await engine.fix(dir, 'test', output, jobContext(jobId, dir, 5));
   } catch (e) { return { error: e.message }; }
 });
-ipcMain.handle('llm:review', async (_e, { dir }) => {
+ipcMain.handle('llm:review', async (_e, { dir, jobId }) => {
   try {
     const { spec, files } = reviewInput(dir);
     const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
-    const findings = await engine.reviewCode(dir, files, spec);
+    const findings = await engine.reviewCode(dir, files, spec, jobContext(jobId, dir, 6));
     const st = staticCheck(dir, stack);   // 靜態檢查(語法)
     const staticFindings = st.errors.map(e => ({ severity: 'high', file: e.file, line: '', desc: '靜態檢查(語法): ' + e.message }));
     const merged = [...staticFindings, ...findings];

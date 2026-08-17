@@ -30,6 +30,9 @@
 └── app/              # Electron 桌面應用
     ├── main.js           # 主進程:視窗、原生菜單(Setting Cmd+,)、IPC、本機預覽
     ├── preload.js        # contextBridge → window.taskflow
+    ├── packages/
+    │   ├── domain/       # Workflow 純狀態機、命令與合法轉移
+    │   └── application/  # Workflow 持久化、事件日誌與 Job 生命周期
     ├── webview-preload.js# UI 確認閘門:捕捉 webview 元素點擊
     ├── test/             # 單元測試(node --test,零依賴;npm test)
     ├── spike-*.cjs       # pi 集成自檢腳本(dev 用,見 SPIKE-pi-p0.md)
@@ -40,6 +43,7 @@
         ├── generate.js   # spec→全棧代碼生成(Express+SQLite+純前端)+契約檢查+自動重生成
         ├── engine.js     # 引擎抽象層:自建 prompt / pi 子進程(settings.engine 切換)
         ├── pi-rpc.js     # pi --mode rpc 子進程 client(JSONL)+ 隔離 agentDir
+        ├── runner.js     # 受控 cwd/env/timeout 的可取消子進程 Runner
         ├── complexity.js # 複雜度分級(輕量模式):spec→S/M/L + 閘門計畫
         └── tests.js      # 執行 node --test,解析 pass/fail
 ```
@@ -49,22 +53,22 @@
 ```bash
 cd app
 npm install          # 首次
-npm run build:web    # 建置 React 渲染器(輸出 build/)
-npm start            # 啟動桌面應用(React 渲染器)
-npm test             # 單元測試(29 例)
-npm run smoke        # 真機冒煙驗證(25 例,無需 API key)
+npm start            # 先建置 React 渲染器，再啟動桌面應用
+npm test             # 單元測試(74 例)
+npm run verify       # typecheck + 單元測試 + React 生產建置
+npm run smoke        # 真機冒煙驗證(23 例,無需 API key)
 npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
 ```
 
 > 渲染器為 React(`app/src/`,Vite 建置產物在 `app/build/`);舊版 vanilla 已移除(見 REACT-MIGRATION.md)。
 
-瀏覽器演示模式(無 Electron,mock 流程):直接打開 `index.html`。
+瀏覽器演示模式(無 Electron,mock 流程):`cd app && npm run dev:web`。
 
 ## 打包(三平台安裝包)
 
 ```bash
 cd app
-npm run dist         # 產出 dist/ 下 dmg / NSIS exe / AppImage+deb
+npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppImage+deb
 ```
 
 ## 使用
@@ -79,18 +83,36 @@ npm run dist         # 產出 dist/ 下 dmg / NSIS exe / AppImage+deb
 ## 引擎切換(自動路由 / 自建 prompt / pi)
 
 - `Cmd+,` →「引擎」下拉:預設「自動路由」——代碼生成用自建 prompt(便宜快);測試/審查/修復在偵測到本機 `pi` 時自動走 pi(真 agent 循環),否則退回 prompt。也可手動選「自建 prompt(全部)」或「pi 子進程(全部)」。
-- **pi 引擎前置**:需本機安裝 `pi` CLI(`npm i -g @earendil-works/pi-coding-agent`);打包分發可設 `TASKFLOW_PI_BIN` 指向內建 pi。
+- **pi 運行時**:打包前 `npm run vendor:pi` 會固定準備 `pi 0.84.2 + Node 22.19.0`；運行時按 `TASKFLOW_PI_BIN` → 內建 runtime → 系統 PATH 的順序發現。
 
-## 輕量模式(複雜度分級)
+## MVP 能力收斂
 
-規格確認時依 spec.json 自動判定專案複雜度(輕量 S / 標準 M / 完整 L),輕量需求只在「規格確認」保留人工閘門,UI/代碼/測試/審查自動跑通並出報告:
-
-- 判定規則見 `app/services/complexity.js`(有認證/多表關聯/自訂棧/非本機部署永不判為 S)
-- 判定結果顯示在階段 2 的「輕量模式」橫幅,可「改為標準流程」覆寫、可「恢復自動判定」
-- 各 tier 的閘門計畫:輕量 {UI 自動、代碼 自動、測試 報告、審查 報告};標準 {UI/代碼/測試 gate,審查 報告};完整 {全 gate}
+- 當前 UI 僅開放 Node.js + Express + SQLite + 本機運行，以先穩定一條可交付鏈路。
+- S/M/L 複雜度算法仍保留在服務層；Workflow Engine 已接管階段推進，自動推進入口仍暫時隱藏。
+- UI 階段展示真實生成頁面；元素級微調暫時下線，修改要求由對話保存並在重跑 AI Coding 時套用。
+- Python/FastAPI 生成器代碼暫時保留，但不在 MVP UI 中開放。
 
 ## 現狀
 
-- Phase 1 核心鏈路已完成:選資料夾 → 需求 → 規格 → 代碼 → 契約 → 本機預覽 → docs → 續跑
-- pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環;SDK 內嵌因 undici 需 Node ≥22.19 與 Electron 33 衝突,故採子進程(見 SPIKE-pi-p0.md)
-- 未完成:階段 3 真渲染 UI 閘門、安裝包驗證(pi CLI 需一併分發)、agent 事件更細粒度 UI
+- Phase 1 Workflow Engine 已完成:命令式合法轉移、原子快照、事件日誌、舊狀態遷移、崩潰恢復與 React/Electron 串接。
+- Phase 2 Job Runner 已完成:統一 Job 生命周期、停止操作、LLM Abort、pi/測試/安裝子進程終止、敏感環境變量隔離。
+- Phase 3 真 HTTP 契約測試已完成:啟動生成應用、逐端點探測狀態碼/JSON 欄位、生成樣例請求並接入自動修復循環。
+- Phase 4 認證與依賴編排已完成:註冊/登入、Token 提取、授權與未授權雙場景、資源 ID 捕獲及路徑參數串接。
+- Phase 5 角色權限矩陣已完成:member/owner/manager/admin 身份、允許/401/403 三場景與本機測試帳號配置。
+- Phase 6 跨租戶隔離已完成:租戶 A/B 獨立身份與資源上下文，驗證跨租戶讀取返回 403/404。
+- Phase 7 租戶隔離深化已完成:列表資料洩漏偵測，以及跨租戶 PUT/PATCH/DELETE 寫入隔離。
+- Phase 8 分頁與聚合隔離已完成:多頁列表掃描，以及 search/stats/summary/dashboard/report/export 的 JSON/文本洩漏檢查。
+- Phase 9 游標分頁與標準報告已完成:自動追蹤 `nextCursor/next_cursor/nextToken`，並輸出 JSON、JUnit XML 與 SARIF 2.1.0。
+- Phase 10 Flaky 重試與歷史趨勢已完成:契約失敗默認重試一次、標記重試通過項，原子保留最近 50 次結果並在 UI 顯示趨勢。
+- Phase 11 測試執行沙箱已完成:Docker/Podman 無網絡容器、只讀根文件系統、能力移除、禁止提權及 CPU/內存/進程限制，支持安全降級與嚴格阻斷。
+- Phase 12 HTTP 契約容器代理已完成:可選容器啟動生成應用、僅映射本機回環端口，沿用只讀根目錄、能力移除、禁止提權與資源配額，UI 顯示實際沙箱狀態。
+- Phase 13 交互預覽容器代理已完成:可選容器啟動預覽、HTTP 就緒探測、本機回環端口映射、UI 沙箱狀態提示及具名容器定向清理。
+- Phase 14 pi 內置運行時已完成:固定 pi/Node 版本、獨立鎖文件、打包資源複製、環境變量/內建/PATH 三級發現及真 CLI 啟動驗證。
+- Phase 15 發布前收口已完成:修復預覽誤判、並發原子寫衝突、Job 歷史增長、Windows 沙箱 shell 邊界與容器退出清理，桌面冒煙加入真 pi runtime 啟動。
+- pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
+- 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
+- 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。
+- 測試沙箱可在 `.taskflow/test-data.json` 配置：`{"execution":{"mode":"strict","image":"node:22-alpine","memory":"512m","cpus":1,"pids":128}}`；`mode` 支持 `off/prefer/strict`，默認 `prefer`。
+- HTTP 契約容器代理需額外設置 `execution.http: true`；其 bridge 網絡允許應用啟動及回環端口探測，不等同 Phase 11 測試容器的完全斷網模式。
+- 交互預覽容器代理需額外設置 `execution.preview: true`；依賴仍在宿主安裝，容器只負責隔離應用運行。
+- 未完成:正式發布渠道驗證；依你的決定，應用圖標、macOS 簽名與公證暫時跳過。

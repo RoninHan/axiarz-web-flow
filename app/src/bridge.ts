@@ -1,3 +1,22 @@
+export interface WorkflowSnapshot {
+  schemaVersion: number;
+  projectId: string;
+  revision: number;
+  activeStage: number;
+  stages: Record<string, string>;
+  attempts: Record<string, number>;
+  currentJob: { id: string; stageId: number; attempt: number; status: string } | null;
+}
+
+export type WorkflowCommand =
+  | { type: 'BEGIN_STAGE'; stageId: number; rerun?: boolean }
+  | { type: 'STAGE_READY'; stageId: number }
+  | { type: 'FAIL_STAGE'; stageId: number; error?: string }
+  | { type: 'CONFIRM_STAGE'; stageId: number }
+  | { type: 'REVERT_TO_STAGE'; stageId: number }
+  | { type: 'CANCEL_STAGE'; stageId: number }
+  | { type: 'INTERRUPT_RUNNING' };
+
 // window.taskflow 橋接:Electron preload 暴露;瀏覽器(mock)模式為 null
 export interface TaskflowBridge {
   openProject: () => Promise<{ dir: string; name: string; state: unknown } | null>;
@@ -8,10 +27,14 @@ export interface TaskflowBridge {
   saveSpec: (dir: string, spec: unknown) => Promise<unknown>;
   saveState: (dir: string, state: unknown) => Promise<void>;
   readState: (dir: string) => Promise<unknown>;
-  generateSpec: (dir: string, requirement: string) => Promise<unknown>;
+  getWorkflow: (dir: string, recover?: boolean) => Promise<WorkflowSnapshot>;
+  workflowCommand: (dir: string, command: WorkflowCommand) => Promise<{ state: WorkflowSnapshot; event: Record<string, unknown> }>;
+  cancelJob: (dir: string, jobId: string, stageId: number) => Promise<{ cancelled: boolean; state: WorkflowSnapshot }>;
+  getJob: (jobId: string) => Promise<Record<string, unknown> | null>;
+  generateSpec: (dir: string, requirement: string, jobId?: string) => Promise<unknown>;
   assessComplexity: (spec: unknown) => Promise<{ tier: string; gatePlan: Record<string, string>; reasons?: string[] }>;
-  generateCode: (dir: string) => Promise<{ written: string[]; contract: string[]; rounds: number }>;
-  generateUI: (dir: string) => Promise<{ written: string[] }>;
+  generateCode: (dir: string, jobId?: string) => Promise<{ written: string[]; contract: string[]; rounds: number }>;
+  generateUI: (dir: string, jobId?: string) => Promise<{ written: string[] }>;
   serveUI: (dir: string) => Promise<{ url: string }>;
   saveTweaks: (dir: string, tweaks: unknown[]) => Promise<void>;
   saveChanges: (dir: string, list: string[]) => Promise<void>;
@@ -19,17 +42,19 @@ export interface TaskflowBridge {
   saveJson: (dir: string, name: string, data: unknown) => Promise<void>;
   readJson: (dir: string, name: string) => Promise<unknown>;
   getWebviewPreload: () => Promise<string>;
-  generateTests: (dir: string) => Promise<{ written: string[] }>;
-  runTests: (dir: string) => Promise<{ pass: number; fail: number; code: number | null; output: string }>;
-  fixWithOutput: (dir: string, output: string) => Promise<unknown>;
-  reviewCode: (dir: string) => Promise<{ findings: unknown[]; static?: unknown }>;
+  generateTests: (dir: string, jobId?: string) => Promise<{ written: string[] }>;
+  runTests: (dir: string, jobId?: string) => Promise<{ pass: number; fail: number; code: number | null; output: string }>;
+  runHttpContract: (dir: string, jobId?: string) => Promise<{ pass: number; fail: number; flaky: number; attempts: number; baseUrl: string; logs: string; sandbox?: { enabled: boolean; runtime: string | null; image: string | null; warning: string | null }; history: Array<{ at: string; pass: number; fail: number; flaky: number; attempts: number; durationMs: number }>; auth: { tokenCaptured: boolean; actors: Array<{ role: string; tenantId: string | null; authenticated: boolean }> }; resources: Record<string, string>; results: Array<{ scenario: string; actor: string | null; tenantId: string | null; method: string; path: string; endpoint: string; status: number | null; expected: number[]; durationMs: number; ok: boolean; flaky?: boolean; issues: string[] }> }>;
+  fixWithOutput: (dir: string, output: string, jobId?: string) => Promise<unknown>;
+  reviewCode: (dir: string, jobId?: string) => Promise<{ findings: unknown[]; static?: unknown }>;
   fixFindings: (dir: string, findings: unknown[]) => Promise<{ written: string[]; resolved: number; stillOpen: unknown[]; findings: unknown[] }>;
   writeDocs: (dir: string, name: string, md: string) => Promise<void>;
   openExternal: (dir: string, rel: string) => Promise<string>;
-  previewStart: (dir: string) => Promise<{ url: string }>;
+  previewStart: (dir: string) => Promise<{ url: string; sandbox?: { enabled: boolean; runtime: string | null; image: string | null; warning: string | null } }>;
   previewStop: () => Promise<void>;
   onPreviewLog: (cb: (s: string) => void) => void;
   onAgentEvent: (cb: (ev: unknown) => void) => void;
+  onJobEvent: (cb: (job: Record<string, unknown>) => void) => void;
   onOpenSettings: (cb: () => void) => void;
   getSettings: () => Promise<Record<string, unknown>>;
   setSettings: (s: Record<string, unknown>) => Promise<void>;

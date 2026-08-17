@@ -27,15 +27,24 @@ const PRESETS = {
 };
 
 // 通用 LLM 調用(openai 兼容系 / anthropic),零 SDK 依賴
-async function callLLM({ system, user }, settings) {
+async function callLLM({ system, user }, settings, context = {}) {
   const s = settings || readSettings();
   const provider = (s.provider || 'openai').toLowerCase();
   const preset = PRESETS[provider] || PRESETS.openai;
   if (!s.apiKey) throw new Error('未設定 API key — 請在菜單 Setting(Cmd+,)填入');
 
-  if (provider === 'anthropic') {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
+  const ctrl = new AbortController();
+  const abortFromJob = () => ctrl.abort(context.signal.reason);
+  if (context.signal) {
+    if (context.signal.aborted) abortFromJob();
+    else context.signal.addEventListener('abort', abortFromJob, { once: true });
+  }
+  const timer = setTimeout(() => ctrl.abort(), 120000);
+  try {
+    if (provider === 'anthropic') {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
+      signal: ctrl.signal,
       headers: {
         'x-api-key': s.apiKey,
         'anthropic-version': '2023-06-01',
@@ -48,17 +57,14 @@ async function callLLM({ system, user }, settings) {
         messages: [{ role: 'user', content: user }],
       }),
     });
-    if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
-    const data = await r.json();
-    if (data.usage) addUsage(data.usage.input_tokens, data.usage.output_tokens);
-    return data.content.map((c) => c.text || '').join('');
-  }
+      if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
+      const data = await r.json();
+      if (data.usage) addUsage(data.usage.input_tokens, data.usage.output_tokens);
+      return data.content.map((c) => c.text || '').join('');
+    }
 
-  // openai 兼容(openai / deepseek / glm / kimi / 自訂 baseUrl)
-  const base = s.baseUrl || preset.baseUrl;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 120000);
-  try {
+    // openai 兼容(openai / deepseek / glm / kimi / 自訂 baseUrl)
+    const base = s.baseUrl || preset.baseUrl;
     const r = await fetch(base + '/chat/completions', {
       method: 'POST',
       signal: ctrl.signal,
@@ -75,9 +81,13 @@ async function callLLM({ system, user }, settings) {
     if (data.usage) addUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
     return data.choices[0].message.content || '';
   } catch (e) {
+    if (e.name === 'AbortError' && context.signal && context.signal.aborted) throw context.signal.reason || e;
     if (e.name === 'AbortError') throw new Error('生成逾時(120s)— 建議改用非推理模型(如 deepseek-chat / glm-4-flash)');
     throw e;
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    if (context.signal) context.signal.removeEventListener('abort', abortFromJob);
+  }
 }
 
 const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec.json(只輸出 JSON,不要任何說明):
@@ -88,9 +98,9 @@ const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec
 - deployment: {target:"local", options:[{id,label,desc}] 含 local, customTarget:"", envVars:[], ciCd:true}
 資料庫默認 SQLite(零安裝)。生成 app 用 Express + better-sqlite3 + 純 HTML/JS 前端(無構建步驟)。`;
 
-async function generateSpec(requirement, settings) {
+async function generateSpec(requirement, settings, context) {
   emitProgress('分析需求');
-  const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}` }, settings);
+  const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}` }, settings, context);
   const spec = extractJSON(text);
   spec.meta = { name: '', version: '1', createdAt: new Date().toISOString() };
   return spec;
@@ -143,19 +153,19 @@ function tweakDesc(t) {
 function tweakNoteText(tweaks) {
   return (tweaks && tweaks.length) ? `\n\nUI 微調要求(務必套用):\n${tweaks.map(tweakDesc).join('\n')}` : '';
 }
-async function generateUI(spec, tweaks, settings) {
+async function generateUI(spec, tweaks, settings, context) {
   emitProgress('生成 UI 預覽');
   const tweakNote = tweakNoteText(tweaks);
   const user = `spec.json:\n${JSON.stringify(spec, null, 2)}${tweakNote}`;
   // 1) 規劃頁面清單
   let pages = [];
-  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user }, settings)).pages || []; } catch {}
+  try { pages = extractJSON(await callLLM({ system: UI_PLAN, user }, settings, context)).pages || []; } catch (e) { if (context && context.signal && context.signal.aborted) throw e; }
   const pageNote = pages.length ? `\n\n頁面清單:${pages.join('、')}` : '';
   // 2) 逐文件生成(每文件 ≤8K token,避免截斷)
-  const html = stripFences(await callLLM({ system: UI_HTML_SYSTEM, user: user + pageNote }, settings));
+  const html = stripFences(await callLLM({ system: UI_HTML_SYSTEM, user: user + pageNote }, settings, context));
   const ref = html.slice(0, 6000);
-  const css = stripFences(await callLLM({ system: UI_CSS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings));
-  const js = stripFences(await callLLM({ system: UI_JS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings));
+  const css = stripFences(await callLLM({ system: UI_CSS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings, context));
+  const js = stripFences(await callLLM({ system: UI_JS_SYSTEM, user: user + `\n\nHTML 結構(節選):\n${ref}` }, settings, context));
   return { files: { 'index.html': html, 'style.css': css, 'app.js': js } };
 }
 
@@ -173,22 +183,22 @@ const FASTAPI_TEST_SYSTEM = `你是測試工程師。為 FastAPI + SQLite 應用
 - 額外測:GET / 應返回 200 且含 HTML(驗證前端靜態檔被正確服務)
 - 斷言用 assert
 只輸出 JSON: { "files": { "test_api.py": "內容" } }`;
-async function generateTests(spec, settings) {
+async function generateTests(spec, settings, context) {
   emitProgress('生成測試');
   const isPy = spec && spec.techStack && spec.techStack.selected === 'python';
   const system = isPy ? FASTAPI_TEST_SYSTEM : TEST_SYSTEM;
-  const text = await callLLM({ system, user: `spec.json:\n${JSON.stringify(spec, null, 2)}` }, settings);
+  const text = await callLLM({ system, user: `spec.json:\n${JSON.stringify(spec, null, 2)}` }, settings, context);
   return extractJSON(text);
 }
 
 const REVIEW_SYSTEM = `你是資深全棧代碼審查員。審查項目代碼與 spec,輸出 JSON: { "findings": [ { "severity":"high|mid|low", "file":"相對路徑", "line":"行號或片段", "desc":"問題與建議(中文)" } ] },最多 8 條,高→低排序,只輸出 JSON。`;
-async function reviewCode({ files, spec }, settings) {
+async function reviewCode({ files, spec }, settings, context) {
   emitProgress('審查代碼');
   const body = files.map((f) => `--- ${f.path} ---\n${f.content}`).join('\n\n').slice(0, 40000);
   const text = await callLLM({
     system: REVIEW_SYSTEM,
     user: `spec:\n${JSON.stringify(spec, null, 2).slice(0, 8000)}\n\n代碼:\n${body}`,
-  }, settings);
+  }, settings, context);
   const r = extractJSON(text);
   return Array.isArray(r.findings) ? r.findings : [];
 }

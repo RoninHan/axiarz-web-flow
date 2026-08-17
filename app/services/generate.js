@@ -119,7 +119,7 @@ const UI_API_SYSTEM = `你是前端工程師。依 spec.json 的 API 契約,把�
 - 綁定現有 HTML 元素的 id/class,補上表單提交、列表渲染、狀態更新等真實行為
 - 只輸出 JS 代碼,不要 markdown 包裝`;
 
-async function generateCode(dir, settings, inject) {
+async function generateCode(dir, settings, inject, context) {
   inject = inject || {};
   const spec = project.readSpec(dir);
   if (!spec) throw new Error('缺少 .taskflow/spec.json — 請先完成規格確認');
@@ -166,7 +166,7 @@ async function generateCode(dir, settings, inject) {
       files['public/style.css'] = fs.readFileSync(path.join(uiDir, 'style.css'), 'utf8');
       emitProgress('生成前端 JS(接 API)');
       const previewJs = fs.readFileSync(path.join(uiDir, 'app.js'), 'utf8');
-      const apiJs = await callLLM({ system: UI_API_SYSTEM, user: `${user}\n\nUI 預覽 app.js:\n${previewJs.slice(0, 10000)}` }, settings);
+      const apiJs = await callLLM({ system: UI_API_SYSTEM, user: `${user}\n\nUI 預覽 app.js:\n${previewJs.slice(0, 10000)}` }, settings, context);
       files['public/app.js'] = stripFences(apiJs);
     }
     let frontendHtml = '';
@@ -174,7 +174,7 @@ async function generateCode(dir, settings, inject) {
       if (hasUI && b.path && b.path.startsWith('public/')) continue;   // 前端三檔已採用預覽
       emitProgress('生成' + b.name);
       const user2 = (b.refHtml && frontendHtml) ? user + `\n\nHTML 結構(節選):\n${frontendHtml.slice(0, 5000)}` : user;
-      const out = await callLLM({ system: b.system, user: user2 }, settings);
+      const out = await callLLM({ system: b.system, user: user2 }, settings, context);
       if (b.raw) {
         files[b.path] = stripFences(out);
         if (b.path === 'public/index.html') frontendHtml = files[b.path];
