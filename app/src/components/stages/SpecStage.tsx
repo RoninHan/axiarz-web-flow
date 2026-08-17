@@ -106,22 +106,25 @@ function ApiTable() {
 }
 
 function StackPicker() {
-  const { stacks, stackSel, selectStack } = usePipeline();
+  const { stacks, stackSel, stackExtra, rawSpec } = usePipeline();
+  const selected = stacks.find((stack) => stack.id === stackSel) || stacks[0];
+  const rawTech = rawSpec?.techStack && typeof rawSpec.techStack === 'object'
+    ? rawSpec.techStack as Record<string, unknown>
+    : null;
+  const rationale = typeof rawTech?.rationale === 'string' ? rawTech.rationale : '';
+  if (!selected) return <div className="empty">規格未提供技術棧方案，請重跑規格生成。</div>;
   return (
     <div className="stack-grid">
-      {stacks.filter((s) => s.id === 'fullstack-js').map((s) => (
-        <div
-          key={s.id}
-          className={`stack-opt ${s.id === stackSel ? 'sel' : ''}`}
-          onClick={() => selectStack(s.id)}
-        >
-          <div className="nm"><span>{s.label}</span>{s.id !== 'custom' && <span className="rec">AI 推薦</span>}</div>
-          <div className="crow"><b>前端</b>{s.frontend}</div>
-          <div className="crow"><b>後端</b>{s.backend}</div>
-          <div className="crow"><b>資料庫</b>{s.db}</div>
-          <div className="crow"><b>認證</b>{s.auth}</div>
-        </div>
-      ))}
+      <div className="stack-opt sel">
+        <div className="nm"><span>{selected.label}</span><span className="rec">AI 推薦</span></div>
+        <div className="crow"><b>前端</b>{selected.frontend || '—'}</div>
+        <div className="crow"><b>後端</b>{selected.backend || '—'}</div>
+        <div className="crow"><b>資料庫</b>{selected.db || '—'}</div>
+        <div className="crow"><b>認證</b>{selected.auth || '—'}</div>
+      </div>
+      {rationale && <div className="stack-note"><b>選擇理由</b><span>{rationale}</span></div>}
+      {stackExtra && <div className="stack-note"><b>額外要求</b><span>{stackExtra}</span></div>}
+      <div className="muted">MVP 執行鏈路固定為 Node.js + Express + SQLite；此處展示規格實際選中的方案。</div>
     </div>
   );
 }

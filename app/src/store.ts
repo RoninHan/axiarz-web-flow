@@ -519,7 +519,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
       models: (s.dataModels || []).map((t) => ({ name: t.table || '', fields: (t.fields || []).map((f) => ({ name: f.name || '', type: f.type || 'string', cons: (f.constraints || []).map(normCons).filter(Boolean), fk: f.fk || '', enumVals: f.enumValues || '' })) })),
       apis: (s.apiContracts || []).map((a) => ({ method: a.method || 'GET', path: a.path || '', req: JSON.stringify(a.request || {}), resp: Object.keys(a.response || {}).join('/'), auth: a.auth || '—' })),
       stacks: (s.techStack?.options || []).map((o) => ({ id: o.id, label: o.label || o.id, frontend: o.frontend || '', backend: o.backend || '', db: o.db || '', auth: o.auth || '' })),
-      stackSel: 'fullstack-js',
+      stackSel: s.techStack?.selected || s.techStack?.options?.[0]?.id || 'fullstack-js',
       stackExtra: s.techStack?.extraRequirement || '',
       deploys: (s.deployment?.options || []).map((d) => ({ id: d.id, label: d.label || d.id, desc: d.desc || '' })),
       deploySel: 'local',
@@ -552,7 +552,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
       }),
       // request/response 等唯讀欄位沿用 raw spec，只覆蓋 UI 允許編輯的欄位。
       apiContracts: st.apis.map((a, i) => ({ ...rawApis[i], method: a.method, path: a.path, auth: a.auth === '—' ? 'none' : a.auth })),
-      techStack: { ...rawStack, selected: 'fullstack-js', extraRequirement: st.stackExtra, options: st.stacks.map((x) => ({ id: x.id, label: x.label, frontend: x.frontend, backend: x.backend, db: x.db, auth: x.auth })), customStack: st.stackCustom },
+      techStack: { ...rawStack, selected: st.stackSel || 'fullstack-js', extraRequirement: st.stackExtra, options: st.stacks.map((x) => ({ id: x.id, label: x.label, frontend: x.frontend, backend: x.backend, db: x.db, auth: x.auth })), customStack: st.stackCustom },
       deployment: { ...rawDeploy, target: 'local', options: st.deploys.map((d) => ({ id: d.id, label: d.label, desc: d.desc })), envVars: st.deployEnv.split('\n').map((x) => x.trim()).filter(Boolean), ciCd: false },
     };
   },
