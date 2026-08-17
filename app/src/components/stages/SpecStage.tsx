@@ -106,25 +106,49 @@ function ApiTable() {
 }
 
 function StackPicker() {
-  const { stacks, stackSel, stackExtra, rawSpec } = usePipeline();
+  const { stacks, stackSel, stackExtra, rawSpec, selectStack } = usePipeline();
   const selected = stacks.find((stack) => stack.id === stackSel) || stacks[0];
   const rawTech = rawSpec?.techStack && typeof rawSpec.techStack === 'object'
     ? rawSpec.techStack as Record<string, unknown>
     : null;
   const rationale = typeof rawTech?.rationale === 'string' ? rawTech.rationale : '';
   if (!selected) return <div className="empty">規格未提供技術棧方案，請重跑規格生成。</div>;
+  const isSupported = (stack: typeof selected) => {
+    const backend = stack.backend.toLowerCase();
+    const db = stack.db.toLowerCase();
+    return (stack.id === 'fullstack-js' || backend.includes('node') || backend.includes('express')) && db.includes('sqlite');
+  };
   return (
     <div className="stack-grid">
-      <div className="stack-opt sel">
-        <div className="nm"><span>{selected.label}</span><span className="rec">AI 推薦</span></div>
-        <div className="crow"><b>前端</b>{selected.frontend || '—'}</div>
-        <div className="crow"><b>後端</b>{selected.backend || '—'}</div>
-        <div className="crow"><b>資料庫</b>{selected.db || '—'}</div>
-        <div className="crow"><b>認證</b>{selected.auth || '—'}</div>
+      <div className="stack-options">
+        {stacks.map((stack) => {
+          const supported = isSupported(stack);
+          const active = stack.id === selected.id;
+          return (
+            <button
+              type="button"
+              key={stack.id}
+              className={`stack-opt ${active ? 'sel' : ''} ${supported ? '' : 'disabled'}`}
+              disabled={!supported}
+              onClick={() => selectStack(stack.id)}
+              title={supported ? `選擇 ${stack.label}` : '目前尚未接入對應的代碼生成器與測試適配器'}
+            >
+              <div className="nm">
+                <span>{stack.label}</span>
+                {active && <span className="rec">AI 推薦</span>}
+                <span className={`support-tag ${supported ? 'ready' : ''}`}>{supported ? '可生成' : '未接入'}</span>
+              </div>
+              <div className="crow"><b>前端</b>{stack.frontend || '—'}</div>
+              <div className="crow"><b>後端</b>{stack.backend || '—'}</div>
+              <div className="crow"><b>資料庫</b>{stack.db || '—'}</div>
+              <div className="crow"><b>認證</b>{stack.auth || '—'}</div>
+            </button>
+          );
+        })}
       </div>
       {rationale && <div className="stack-note"><b>選擇理由</b><span>{rationale}</span></div>}
       {stackExtra && <div className="stack-note"><b>額外要求</b><span>{stackExtra}</span></div>}
-      <div className="muted">MVP 執行鏈路固定為 Node.js + Express + SQLite；此處展示規格實際選中的方案。</div>
+      <div className="muted">只有標記「可生成」的方案能進入 AI Coding；其他候選需先接入對應的代碼生成器與測試適配器。</div>
     </div>
   );
 }
