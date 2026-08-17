@@ -28,7 +28,7 @@ let uiServer = null;
 const jobs = new JobManager();
 
 function jobContext(jobId, dir, stageId) {
-  return jobId ? jobs.ensure(jobId, { dir, stageId }) : {};
+  return jobId ? { ...jobs.ensure(jobId, { dir, stageId }), dir, stageId } : { dir, stageId };
 }
 
 function createWindow(){

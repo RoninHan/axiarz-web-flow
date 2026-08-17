@@ -1,9 +1,30 @@
 const { readSettings } = require('./settings');
+const fs = require('fs');
+const path = require('path');
 
 // 進度事件鈎子:由 main.js 注入,發送粗粒度進度(agent:event → 聊天面板)
 let progressHandler = null;
 function setProgressHandler(fn) { progressHandler = fn; }
-function emitProgress(toolName) { if (progressHandler) { try { progressHandler({ type: 'tool_execution_start', toolName }); } catch {} } }
+function emitEvent(event) { if (progressHandler) { try { progressHandler(event); } catch {} } }
+function emitProgress(toolName) { emitEvent({ type: 'tool_execution_start', toolName }); }
+
+function safeName(value) { return String(value || 'llm').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'llm'; }
+function artifactStamp() { return new Date().toISOString().replace(/[:.]/g, '-'); }
+function saveArtifact(context, folder, operation, extension, content) {
+  if (!context || !context.dir) return null;
+  const root = path.join(context.dir, '.taskflow', folder);
+  fs.mkdirSync(root, { recursive: true });
+  const name = `${artifactStamp()}-${safeName(operation)}.${extension}`;
+  const file = path.join(root, name);
+  fs.writeFileSync(file, content);
+  return path.relative(context.dir, file);
+}
+
+function savePrompt(context, operation, system, user) {
+  const file = saveArtifact(context, 'prompts', operation, 'json', JSON.stringify({ operation, at: new Date().toISOString(), system, user }, null, 2));
+  if (file) emitEvent({ type: 'prompt_saved', operation, path: file, preview: `System:\n${system}\n\nUser:\n${user}`.slice(0, 3500) });
+  return file;
+}
 
 // token 用量累計(成本計量)
 let usage = { promptTokens: 0, completionTokens: 0, calls: 0 };
@@ -31,7 +52,15 @@ async function callLLM({ system, user }, settings, context = {}) {
   const s = settings || readSettings();
   const provider = (s.provider || 'openai').toLowerCase();
   const preset = PRESETS[provider] || PRESETS.openai;
-  if (!s.apiKey) throw new Error('未設定 API key — 請在菜單 Setting(Cmd+,)填入');
+  const operation = context.operation || 'LLM';
+  const model = s.model || preset.model;
+  const started = Date.now();
+  emitEvent({ type: 'llm_request_start', operation, provider, model });
+  if (!s.apiKey) {
+    const error = new Error('未設定 API key — 請在菜單 Setting(Cmd+,)填入');
+    emitEvent({ type: 'llm_error', operation, durationMs: 0, message: error.message });
+    throw error;
+  }
 
   const ctrl = new AbortController();
   const abortFromJob = () => ctrl.abort(context.signal.reason);
@@ -51,7 +80,7 @@ async function callLLM({ system, user }, settings, context = {}) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: s.model || preset.model,
+        model,
         max_tokens: 12000,
         system,
         messages: [{ role: 'user', content: user }],
@@ -60,29 +89,48 @@ async function callLLM({ system, user }, settings, context = {}) {
       if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
       const data = await r.json();
       if (data.usage) addUsage(data.usage.input_tokens, data.usage.output_tokens);
-      return data.content.map((c) => c.text || '').join('');
+      const output = data.content.map((c) => c.text || '').join('');
+      emitEvent({ type: 'llm_response', operation, status: r.status, durationMs: Date.now() - started, chars: output.length });
+      emitEvent({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000 });
+      return output;
     }
 
     // openai 兼容(openai / deepseek / glm / kimi / 自訂 baseUrl)
     const base = s.baseUrl || preset.baseUrl;
+    const wantsJSON = /规格|JSON/.test(operation);
+    const requestBody = {
+      model,
+      temperature: 0.3,
+      max_tokens: wantsJSON ? 16384 : 8192,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    };
+    if (wantsJSON) requestBody.response_format = { type: 'json_object' };
+    // DeepSeek V4 默认开启 thinking，推理 token 会挤占 JSON 输出预算。
+    // 结构化生成更需要完整、可解析的响应，因此显式关闭思考模式。
+    if (provider === 'deepseek' && wantsJSON) requestBody.thinking = { type: 'disabled' };
     const r = await fetch(base + '/chat/completions', {
       method: 'POST',
       signal: ctrl.signal,
       headers: { authorization: `Bearer ${s.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: s.model || preset.model,
-        temperature: 0.3,
-        max_tokens: 8192,   // 防止推理模型超長輸出
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
+      body: JSON.stringify(requestBody),
     });
     if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
     const data = await r.json();
     if (data.usage) addUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
-    return data.choices[0].message.content || '';
+    const choice = data.choices[0];
+    const output = choice.message.content || '';
+    emitEvent({
+      type: 'llm_response', operation, status: r.status, durationMs: Date.now() - started,
+      chars: output.length, finishReason: choice.finish_reason || '',
+      promptTokens: data.usage && data.usage.prompt_tokens,
+      completionTokens: data.usage && data.usage.completion_tokens,
+    });
+    emitEvent({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000 });
+    return output;
   } catch (e) {
     if (e.name === 'AbortError' && context.signal && context.signal.aborted) throw context.signal.reason || e;
-    if (e.name === 'AbortError') throw new Error('生成逾時(120s)— 建議改用非推理模型(如 deepseek-chat / glm-4-flash)');
+    if (e.name === 'AbortError') e = new Error('生成逾時(120s)— 建議改用非推理模型(如 deepseek-chat / glm-4-flash)');
+    emitEvent({ type: 'llm_error', operation, durationMs: Date.now() - started, message: e.message || String(e) });
     throw e;
   } finally {
     clearTimeout(timer);
@@ -100,8 +148,26 @@ const SPEC_SYSTEM = `你是全棧架構師。把需求轉為嚴格結構的 spec
 
 async function generateSpec(requirement, settings, context) {
   emitProgress('分析需求');
-  const text = await callLLM({ system: SPEC_SYSTEM, user: `需求:\n${requirement}` }, settings, context);
-  const spec = extractJSON(text);
+  const user = `需求:\n${requirement}`;
+  savePrompt(context, 'spec-generate', SPEC_SYSTEM, user);
+  const text = await callLLM({ system: SPEC_SYSTEM, user }, settings, { ...context, operation: '规格生成' });
+  let spec;
+  try {
+    spec = extractJSON(text);
+  } catch (error) {
+    const rawPath = saveArtifact(context, 'llm-failures', 'spec-invalid-json', 'txt', text);
+    emitEvent({ type: 'llm_parse_error', operation: '规格生成', message: error.message, path: rawPath });
+    const repairSystem = '你是 JSON 修复器。把输入修复为一个语法正确的 JSON 对象，只输出 JSON，不要 markdown 或说明；不得删除原有业务内容。';
+    const repairUser = `待修复输出:\n${text}`;
+    savePrompt(context, 'spec-json-repair', repairSystem, repairUser);
+    const repaired = await callLLM({ system: repairSystem, user: repairUser }, settings, { ...context, operation: '规格 JSON 修复' });
+    try { spec = extractJSON(repaired); }
+    catch (repairError) {
+      const repairPath = saveArtifact(context, 'llm-failures', 'spec-repair-invalid-json', 'txt', repaired);
+      emitEvent({ type: 'llm_parse_error', operation: '规格 JSON 修复', message: repairError.message, path: repairPath });
+      throw repairError;
+    }
+  }
   spec.meta = { name: '', version: '1', createdAt: new Date().toISOString() };
   return spec;
 }
@@ -203,4 +269,4 @@ async function reviewCode({ files, spec }, settings, context) {
   return Array.isArray(r.findings) ? r.findings : [];
 }
 
-module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, getUsage, resetUsage, tweakNoteText };
+module.exports = { callLLM, extractJSON, generateSpec, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, emitEvent, saveArtifact, savePrompt, getUsage, resetUsage, tweakNoteText };

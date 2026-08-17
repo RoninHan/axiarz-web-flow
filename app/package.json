@@ -14,6 +14,7 @@
     "test": "node --test",
     "smoke": "electron smoke.cjs",
     "smoke:llm": "electron smoke-llm.cjs",
+    "smoke:spec": "electron smoke-spec.cjs",
     "predist": "npm run verify && npm run vendor:pi",
     "dist": "electron-builder",
     "dev:web": "vite",

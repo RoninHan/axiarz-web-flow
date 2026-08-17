@@ -29,6 +29,8 @@
 - 交互預覽支持顯式啟用容器代理；改用 HTTP 就緒探測代替框架特定日誌匹配，停止或超時時按唯一名稱清理容器。
 - 內置固定版本 `@earendil-works/pi-coding-agent 0.84.2` 與獨立 Node.js 22.19.0；打包前自動 vendor，避免 Electron Node 20 不符合 pi engine 要求。
 - pi 運行時按 `TASKFLOW_PI_BIN`、應用 `resources/pi-runtime`、系統 PATH 的順序發現，並使用獨立 lockfile 保證可重現。
+- Agent 對話新增 LLM 請求、Prompt、原始輸出、耗時、finish reason、token、解析錯誤與 API 錯誤日誌；Prompt 與非法響應在專案 `.taskflow/` 留檔。
+- 規格 JSON 解析失敗時自動發起一次修復；提供 `smoke:spec` 使用桌面已保存配置驗證真實規格生成且不輸出 API key。
 
 ### 修復
 - 桌面新項目不再展示功能、模型、API 與代碼 Mock；規格生成期間改為 Skeleton，無真實規格時顯示明確空狀態，瀏覽器演示模式仍保留示例數據。
@@ -40,6 +42,7 @@
 - 重跑執行真實階段任務；新增 failed/interrupted 狀態，契約缺失時禁止進入測試。
 - 開啟既有專案不再覆蓋 `.taskflow/state.json`，續跑時恢復規格、修改要求與契約狀態。
 - 規格數據模型欄位名稱與約束編輯不再誤改表名或把約束陣列寫成字串。
+- DeepSeek V4 結構化生成顯式關閉默認 thinking，避免推理 token 耗盡輸出額度導致 JSON 在中途截斷；同時啟用 JSON response format 並提高結構化輸出上限。
 
 ### 調整
 - UI 確認改為 sandbox iframe 載入真實生成頁面，暫時下線未閉環的元素級微調。
@@ -49,7 +52,7 @@
 ### 工程
 - `start`、`dist` 自動建置/驗證 React 渲染器；CI 加入 typecheck、Vite build 與 Electron smoke。
 - 冒煙測試缺少 `build/index.html` 時改為失敗，不再靜默跳過。
-- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口與 Mock 隔離回歸測試，單元測試維持 74 項、桌面冒煙增至 25 項。
+- 新增專案狀態初始化、Workflow、Job Manager、Runner、HTTP 契約、認證、角色、租戶隔離、分頁、聚合、游標、標準報告、Flaky 重試、歷史、容器沙箱、pi runtime、收口、Mock 隔離與 LLM 可觀測性回歸測試，單元測試增至 76 項、桌面冒煙維持 25 項。
 
 ## [0.1.0] - 2026-08-14
 
