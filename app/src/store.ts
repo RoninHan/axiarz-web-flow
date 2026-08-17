@@ -64,6 +64,9 @@ interface PipelineStore {
   realStatic: StaticResult | null;
   // chat
   chatLog: { who: 'ai' | 'me'; text: string }[];
+  chatInput: string;
+  streamText: string;
+  toastMsg: string;
 
   // actions
   selectStage: (id: number) => void;
@@ -95,6 +98,10 @@ interface PipelineStore {
   setStatic: (s: StaticResult | null) => void;
   chatAI: (text: string) => void;
   sendChat: (text: string) => void;
+  setChatInput: (t: string) => void;
+  appendStream: (delta: string) => void;
+  settleStream: () => void;
+  showToast: (msg: string) => void;
 }
 
 export const usePipeline = create<PipelineStore>((set, get) => ({
@@ -128,6 +135,9 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   realFindings: null,
   realStatic: null,
   chatLog: [],
+  chatInput: '',
+  streamText: '',
+  toastMsg: '',
 
   selectStage: (id) => set({ activeStage: id }),
 
@@ -172,13 +182,16 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     const next = get().stages.find((s) => s.id === id + 1);
     if (next) {
       set({ activeStage: id + 1, stages: patchStage(get().stages, id + 1, 'running') });
-      // mock:300ms 後轉 review,並填入階段 mock 資料
+      // mock:300ms 後轉 review,並填入階段 mock 資料 + 對話
       setTimeout(() => {
         const patch: Partial<PipelineStore> = { stages: patchStage(get().stages, id + 1, 'review') };
-        if (id + 1 === 3) patch.uiPreviewUrl = 'mock://ui-preview';
-        if (id + 1 === 4) patch.realFindings = null;
-        if (id + 1 === 5) patch.testReal = { ...MOCK_TESTS };
-        if (id + 1 === 6) { patch.realFindings = MOCK_FINDINGS.map((f) => ({ ...f })); patch.realStatic = { ok: true, checked: 12, errors: [] }; }
+        const chat: string[] = [];
+        if (id + 1 === 2) { patch.complexityInfo = { tier: 'M', score: 49, reasons: ['有認證(需登入/權限)', '多表關聯(外鍵)'], gatePlan: { 3: 'gate', 4: 'gate', 5: 'gate', 6: 'report' } }; chat.push('規格生成完成 — 請確認五塊內容(演示數據)。'); }
+        if (id + 1 === 3) { patch.uiPreviewUrl = 'mock://ui-preview'; chat.push('UI 預覽已生成 — 點擊元素可微調文字。'); }
+        if (id + 1 === 4) { chat.push('已生成全棧代碼 — 契約檢查通過 ✓'); }
+        if (id + 1 === 5) { patch.testReal = { ...MOCK_TESTS }; chat.push(`測試完成:${MOCK_TESTS.pass} pass / ${MOCK_TESTS.fail} fail(演示)。`); }
+        if (id + 1 === 6) { patch.realFindings = MOCK_FINDINGS.map((f) => ({ ...f })); patch.realStatic = { ok: true, checked: 12, errors: [] }; chat.push(`審查完成:靜態檢查 ✓、${MOCK_FINDINGS.length} 個 AI 審查問題(演示)。`); }
+        if (chat.length) patch.chatLog = [...get().chatLog, ...chat.map((text) => ({ who: 'ai' as const, text }))];
         set(patch as PipelineStore);
       }, 300);
     }
@@ -243,7 +256,23 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
   setFindings: (f) => set({ realFindings: f }),
   setStatic: (s) => set({ realStatic: s }),
   chatAI: (text) => set({ chatLog: [...get().chatLog, { who: 'ai' as const, text }] }),
-  sendChat: (text) => set({ chatLog: [...get().chatLog, { who: 'me' as const, text }] }),
+  sendChat: (text) => {
+    if (!text.trim()) return;
+    set({ chatLog: [...get().chatLog, { who: 'me' as const, text }] });
+    // mock:簡單回覆
+    setTimeout(() => get().chatAI('已收到:「' + text + '」— 該指令將在下次生成時套用(演示)。'), 400);
+  },
+  setChatInput: (t) => set({ chatInput: t }),
+  appendStream: (delta) => set({ streamText: get().streamText + delta }),
+  settleStream: () => {
+    const t = get().streamText;
+    if (t.trim()) set({ chatLog: [...get().chatLog, { who: 'ai' as const, text: t.trim() }] });
+    set({ streamText: '' });
+  },
+  showToast: (msg) => {
+    set({ toastMsg: msg });
+    setTimeout(() => set({ toastMsg: '' }), 3000);
+  },
 }));
 
 // 供各階段用:桌面模式選資料夾

@@ -1,6 +1,6 @@
 import { usePipeline } from '../store';
 
-export default function Header() {
+export default function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { currentProject } = usePipeline();
   const name = currentProject ? currentProject.split('/').pop() : '';
   return (
@@ -15,6 +15,9 @@ export default function Header() {
           <span className="proj-path">{currentProject}</span>
         </div>
       )}
+      <button className="btn small" onClick={onOpenSettings} title="設定">
+        設定
+      </button>
     </header>
   );
 }
