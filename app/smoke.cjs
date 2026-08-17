@@ -75,40 +75,11 @@ function loadRenderer(win, opts) {
     const t = setTimeout(() => reject(new Error('渲染層載入逾時')), 15000);
     win.webContents.once('did-finish-load', () => { clearTimeout(t); resolve(errors); });
     win.webContents.once('did-fail-load', (_e, _c, desc) => { clearTimeout(t); reject(new Error(desc)); });
-    win.loadFile(path.join(__dirname, '..', 'index.html'));
+    win.loadFile(path.join(__dirname, 'build', 'index.html'));
   });
 }
 
-async function testRenderer() {
-  const win = new BrowserWindow({ show: false, width: 1280, height: 820, webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true } });
-  let errors;
-  try { errors = await loadRenderer(win); } catch (e) { check('渲染層載入(mock)', false, e.message); win.destroy(); return; }
-  check('渲染層載入(mock) did-finish-load', true);
-  check('渲染層無 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
-  try {
-    const probe = await win.webContents.executeJavaScript(`(() => ({
-      stages: typeof STAGES !== 'undefined' ? STAGES.length : 0,
-      stageMode: typeof stageMode,
-      fillExample: typeof fillExample,
-      complexityBanner: typeof complexityBanner,
-      refreshUsage: typeof refreshUsage,
-      examples: typeof EXAMPLES !== 'undefined' ? EXAMPLES.length : 0,
-    }))()`);
-    check('渲染層 6 階段(資料)', probe.stages === 6);
-    check('新函式已掛載(stageMode/fillExample/complexityBanner/refreshUsage)',
-      probe.stageMode === 'function' && probe.fillExample === 'function' && probe.complexityBanner === 'function' && probe.refreshUsage === 'function');
-    check('示例需求 2 筆', probe.examples === 2);
-    // 模擬開專案 → pipeline 應渲染 6 個階段卡片
-    await win.webContents.executeJavaScript(`openProject('/tmp/tf-smoke-demo'); true;`);
-    const els = await win.webContents.executeJavaScript(`document.querySelectorAll('.stage').length`);
-    check('渲染層 pipeline 渲染 6 卡片', els === 6, 'got ' + els);
-  } catch (e) {
-    check('渲染層探測', false, e.message);
-  }
-  win.destroy();
-}
-
-/* ---------- React 建置載入(若存在 build/) ---------- */
+/* ---------- React 建置載入 ---------- */
 async function testReactBuild() {
   const entry = path.join(__dirname, 'build', 'index.html');
   if (!fs.existsSync(entry)) { check('React 建置載入', true, '無 build/(未建置,跳過)'); return; }
@@ -200,7 +171,6 @@ app.whenReady().then(async () => {
   testSettings();
   testProject();
   testComplexity();
-  await testRenderer();
   await testReactBuild();
   registerSmokeHandlers();
   await testIpcBridge();

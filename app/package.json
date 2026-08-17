@@ -34,13 +34,8 @@
       "main.js",
       "preload.js",
       "webview-preload.js",
-      "services/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "../index.html",
-        "to": "index.html"
-      }
+      "services/**/*",
+      "build/**/*"
     ],
     "mac": {
       "target": "dmg",

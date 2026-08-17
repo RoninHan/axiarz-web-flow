@@ -95,7 +95,7 @@
 ## 四、已知限制與遺留
 
 1. **pi 打包分發**:`pi` CLI 需本機安裝;打包未內建 pi + 相容 runtime(PRD 屬 Phase 4+)。
-2. **渲染器為單文件 vanilla JS**(2116 行):未遷 React,繼續加功能會更難維護。
+2. **渲染器已遷移 React**(`app/src/`,五階段完成):舊版單文件 vanilla 已移除;store 單檔 ~500 行,可再拆分。
 3. **API 契約 request/response 為唯讀摘要**(方案 B 未做):方法/路徑/權限可編輯,但 request body 目前是唯讀顯示,完整編輯留待有需求再上。
 4. **safeStorage 降級**:無 keyring 環境(如 headless Linux)會降級為明文存儲。
 5. **prompt 引擎非逐 token 串流**:改以「粗粒度進度事件」(`tool_execution_start`)提供進度感,未做 SSE 逐字串流(pi 引擎已是逐 token 串流且會持久化)。

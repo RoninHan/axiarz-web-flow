@@ -114,11 +114,12 @@ app/
 | Phase 2 狀態機 | ✅ `0bb9a6d` |
 | Phase 3 六面板 | ✅ `2dda8ff` |
 | Phase 4 對話+串流+設定 | ✅ `250cdc2` |
-| Phase 5 桌面 IPC 回歸 | ✅ `acf3aad`(React 已設為默認,build/ 存在即載;舊版保留作自動回退) |
+| Phase 5 桌面 IPC 回歸 | ✅ `acf3aad`(React 已設為默認) |
+| 舊版清理 | ✅ `0ae081d`(刪除舊 index.html + 簡化 main.js/冒煙/打包) |
 
 **驗證**:typecheck ✅ / build ✅ / 冒煙 25/25 ✅ / 單元 29/29 ✅。
 
-**待收尾(需真機 + API key)**:真機走查 React 版完整 LLM 鏈路確認無誤後,再刪除舊 `index.html` 與 `main.js` 回退邏輯。
+**待收尾(需真機 + API key)**:真機走查 React 版完整 LLM 鏈路(需求→生成→測試→審查)確認無誤即可定案;舊版 vanilla 已移除(git 歷史可回滾)。
 
 ---
 

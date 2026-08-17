@@ -29,10 +29,8 @@ function createWindow(){
       webviewTag: true,   // 階段 3 UI 真渲染用
     },
   });
-  // React 渲染器為默認:build/ 存在即載 React 版;否則回退舊版 vanilla(遷移過渡)
-  const reactEntry = path.join(__dirname, 'build', 'index.html');
-  const useReact = fs.existsSync(reactEntry);
-  win.loadFile(useReact ? reactEntry : path.join(__dirname, '..', 'index.html'));
+  // React 渲染器(構建產物在 build/,由 npm run build:web 產生)
+  win.loadFile(path.join(__dirname, 'build', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // 冒煙測試:TF_SMOKE=1 時載入成功即退出
   if (process.env.TF_SMOKE) {
@@ -395,6 +393,6 @@ ipcMain.handle('demo:open', () => {
     backgroundColor: '#F7F8FA',
     webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true },
   });
-  d.loadFile(path.join(__dirname, '..', 'index.html'));
+  d.loadFile(path.join(__dirname, 'build', 'index.html'));   // 無 preload → mock 模式
   d.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
