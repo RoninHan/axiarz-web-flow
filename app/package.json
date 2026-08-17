@@ -13,11 +13,19 @@
     "test": "node --test",
     "smoke": "electron smoke.cjs",
     "smoke:llm": "electron smoke-llm.cjs",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "dev:web": "vite",
+    "build:web": "vite build",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@types/node": "^26.2.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^6.0.5",
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "vite": "^8.2.1"
   },
   "build": {
     "appId": "com.taskflow.app",
@@ -49,5 +57,10 @@
       "category": "Development",
       "maintainer": "TaskFlow <dev@taskflow.local>"
     }
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "zustand": "^5.0.15"
   }
 }

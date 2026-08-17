@@ -3,6 +3,10 @@ node_modules/
 
 # 打包產物(進 release,不入倉)
 app/dist/
+# 前端建置產物(Vite)
+app/build/
+# npm 本機快取(避免入倉)
+app/.npm-cache/
 
 # 本機設定 / 環境
 .env

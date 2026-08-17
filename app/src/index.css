@@ -1,0 +1,9 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", sans-serif; background: #F7F8FA; color: #1F2937; }
+.app-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.app-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid #E5E7EB; background: #fff; flex: none; }
+.logo { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 3px; background: #2563EB; }
+.mode-tag { font-size: 11px; color: #6B7280; }
+.app-main { flex: 1; display: flex; align-items: center; justify-content: center; }
+.wip { color: #6B7280; font-size: 14px; }
