@@ -81,16 +81,23 @@ function ModelTree() {
 function ApiTable() {
   const { apis, updateApiPath } = usePipeline();
   return (
-    <table>
+    <table className="api-table">
+      <colgroup>
+        <col className="api-method-col" />
+        <col className="api-path-col" />
+        <col className="api-request-col" />
+        <col className="api-response-col" />
+        <col className="api-auth-col" />
+      </colgroup>
       <thead><tr><th>方法</th><th>路徑</th><th>請求</th><th>響應</th><th>權限</th></tr></thead>
       <tbody>
         {apis.map((a, i) => (
           <tr key={i}>
             <td><span className="tag green">{a.method}</span></td>
-            <td><input className="mono" value={a.path} onChange={(e) => updateApiPath(i, e.target.value)} /></td>
-            <td className="mono muted-cell">{a.req}</td>
-            <td className="muted-cell">{a.resp}</td>
-            <td><span className="tag">{a.auth}</span></td>
+            <td><input className="mono api-path" value={a.path} title={a.path} onChange={(e) => updateApiPath(i, e.target.value)} /></td>
+            <td><code className="api-value" title={a.req}>{a.req || '—'}</code></td>
+            <td><span className="api-value" title={a.resp}>{a.resp || '—'}</span></td>
+            <td><span className="tag api-auth" title={a.auth}>{a.auth}</span></td>
           </tr>
         ))}
       </tbody>

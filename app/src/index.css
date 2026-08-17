@@ -92,6 +92,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .body table th { color: var(--muted); font-size: 11px; }
 .body table input { width: 100%; border: none; background: transparent; padding: 4px 6px; }
 .body table input:focus { background: var(--code); }
+.api-table { table-layout: fixed; }
+.api-table .api-method-col { width: 76px; }
+.api-table .api-path-col { width: 24%; }
+.api-table .api-request-col { width: 38%; }
+.api-table .api-response-col { width: 14%; }
+.api-table .api-auth-col { width: 14%; }
+.api-table th, .api-table td { min-width: 0; overflow: hidden; }
+.api-table .api-path { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.api-table .api-value { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.api-table .api-auth { display: inline-flex; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* models */
 .models { display: flex; flex-direction: column; gap: 10px; }
