@@ -135,22 +135,37 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
   if (!fs.existsSync(source) || fs.statSync(source).size === 0) throw new Error('缺少 OpenPencil source.fig，請先生成可編輯設計');
   const common = { ...options, cwd: designDir, projectDir };
   const quietContext = { ...context, onOutput: undefined };
-  const [infoResult, lintOutput, colorsResult, typographyResult, spacingResult] = await Promise.all([
+  const [infoResult, treeResult, lintOutput, colorsResult, typographyResult, spacingResult] = await Promise.all([
     runCLI(runtime, ['info', source, '--json'], context, common),
+    runCLI(runtime, ['tree', source, '--json', '--depth', '1'], quietContext, { ...common, captureOutput: true }),
     runLint(runtime, source, quietContext, common),
     runCLI(runtime, ['analyze', 'colors', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'typography', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'spacing', source, '--json'], context, common),
   ]);
+  const roots = parseJSON(treeResult.output);
+  const root = (Array.isArray(roots) ? roots : [])
+    .filter((node) => node?.type === 'FRAME')
+    .sort((a, b) => Number(b.width || 0) * Number(b.height || 0) - Number(a.width || 0) * Number(a.height || 0))[0] || null;
+  const width = Number(root?.width || 0);
+  const height = Number(root?.height || 0);
+  const previewValid = width >= 320 && height >= 240 && width / height >= 0.25 && width / height <= 4;
   const preview = path.join(designDir, 'preview.png');
-  await runCLI(runtime, ['export', source, '--format', 'png', '--output', preview, '--scale', '1'], context, common);
+  if (previewValid) {
+    await runCLI(runtime, ['export', source, '--format', 'png', '--output', preview, '--node', root.id, '--scale', '1'], context, common);
+  } else {
+    try { fs.unlinkSync(preview); } catch {}
+  }
   const report = {
     schemaVersion: 1,
     tool: 'openpencil',
     version: runtime.version,
     analyzedAt: new Date().toISOString(),
     design: '.taskflow/design/source.fig',
-    preview: '.taskflow/design/preview.png',
+    preview: previewValid ? '.taskflow/design/preview.png' : null,
+    previewValid,
+    previewError: previewValid ? null : `OpenPencil 导入布局无效：根节点 ${root?.name || '未知'} 为 ${width || 0}×${height || 0}，无法作为设计预览`,
+    previewRoot: root ? { id: root.id, name: root.name, width, height } : null,
     info: parseJSON(infoResult.output),
     lint: lintOutput.report,
     colors: parseJSON(colorsResult.output),
@@ -162,7 +177,7 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
     context.onOutput(`OpenPencil lint 完成：错误 ${lint.errorCount || 0}，警告 ${lint.warningCount || 0}，提示 ${lint.infoCount || 0}\n`);
   }
   fs.writeFileSync(path.join(designDir, 'quality-report.json'), JSON.stringify(report, null, 2));
-  return { ...report, previewDataUrl: `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` };
+  return { ...report, previewDataUrl: previewValid ? `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` : '' };
 }
 
 function flattenTree(nodes, out = []) {
@@ -278,6 +293,8 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
     preparedAt: new Date().toISOString(),
     designHash,
     design: '.taskflow/design/source.fig',
+    layoutValid: quality.previewValid !== false,
+    layoutWarning: quality.previewError || null,
     tree,
     tokens: { colors: quality.colors || null, typography: quality.typography || null, spacing: quality.spacing || null },
     quality: { info: quality.info || null, lint: quality.lint || null },
@@ -290,6 +307,9 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
 function codegenPrompt(context) {
   if (!context) return '';
   const compact = JSON.stringify(context);
+  if (context.layoutValid === false) {
+    return `\n\nOpenPencil 节点树可用于文字和视觉 Token 参考，但其布局导入已被完整性检查判定无效：${context.layoutWarning || '尺寸异常'}。不要采用其中的坐标、宽高或层级作为页面布局；前端结构与几何布局以已确认的 HTML/CSS 预览为准。\n设计参考：${compact.slice(0, 16000)}`;
+  }
   return `\n\n已确认的 OpenPencil 设计（这是前端视觉与结构的唯一基准，优先级高于旧 UI 预览）：\n${compact.slice(0, 24000)}\n要求：严格还原节点层级、文字、颜色、字号、间距、圆角和显隐状态；同时保留 spec 的业务功能与 API 契约。`;
 }
 

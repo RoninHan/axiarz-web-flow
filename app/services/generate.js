@@ -161,7 +161,7 @@ async function generateCode(dir, settings, inject, context) {
   // 前端基準:若已有確認的 UI 預覽(.taskflow/ui-preview/*),採用之而非從 spec 重生成
   const uiDir = path.join(dir, '.taskflow', 'ui-preview');
   const hasUI = ['index.html', 'style.css', 'app.js'].every(f => fs.existsSync(path.join(uiDir, f)));
-  const reusePreview = hasUI && !designContext;
+  const reusePreview = hasUI && (!designContext || designContext.layoutValid === false);
   for (rounds = 1; rounds <= MAX_ROUNDS; rounds++) {
     const user = rounds === 1
       ? baseUser

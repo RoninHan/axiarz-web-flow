@@ -39,7 +39,7 @@ export interface TaskflowBridge {
   saveTweaks: (dir: string, tweaks: unknown[]) => Promise<void>;
   getOpenPencilStatus: () => Promise<{ available: boolean; version: string | null; source: string | null; error: string | null }>;
   importOpenPencilDesign: (dir: string) => Promise<{ path: string; bytes: number; manifest: Record<string, unknown> }>;
-  analyzeOpenPencilDesign: (dir: string) => Promise<{ previewDataUrl: string; info: { pages?: number; totalNodes?: number; fonts?: string[] } | null; lint: { errorCount?: number; warningCount?: number; infoCount?: number; messages?: unknown[] } | null }>;
+  analyzeOpenPencilDesign: (dir: string) => Promise<DesignQuality>;
   modifyOpenPencilDesign: (dir: string, instruction: string) => Promise<{ summary: string; operations: Array<{ op: string; nodeId: string; value: unknown }>; quality: DesignQuality }>;
   saveChanges: (dir: string, list: string[]) => Promise<void>;
   readChanges: (dir: string) => Promise<string[]>;
@@ -69,6 +69,9 @@ export interface TaskflowBridge {
 
 export interface DesignQuality {
   previewDataUrl: string;
+  previewValid?: boolean;
+  previewError?: string | null;
+  previewRoot?: { id: string; name: string; width: number; height: number } | null;
   info: { pages?: number; totalNodes?: number; fonts?: string[] } | null;
   lint: { errorCount?: number; warningCount?: number; infoCount?: number; messages?: unknown[] } | null;
 }

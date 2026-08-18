@@ -64,6 +64,7 @@ test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
     }
     if (command === 'lint') return { code: 0, output: '{"errorCount":0,"warningCount":2,"infoCount":1,"messages":[]}' };
     if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":8}' };
+    if (command === 'tree') return { code: 0, output: '[{"id":"0:1","name":"Desktop","type":"FRAME","width":1280,"height":720}]' };
     return { code: 0, output: '{}' };
   };
   const report = await analyzeDesign(project, {}, { roots: [fx.root], nodeBin: fx.node, runCommand });
@@ -71,6 +72,31 @@ test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
   assert.equal(report.lint.warningCount, 2);
   assert.equal(fs.readFileSync(path.join(design, 'preview.png'), 'utf8'), 'PNG');
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'quality-report.json'))).lint.errorCount, 0);
+  assert.equal(report.previewRoot.id, '0:1');
+});
+
+test('OpenPencil 折叠为 100x100 时拒绝展示失真预览', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-invalid-preview-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
+  fs.writeFileSync(path.join(design, 'preview.png'), 'STALE');
+  let exported = false;
+  const runCommand = async ({ args }) => {
+    const command = args[1];
+    if (command === 'export') { exported = true; return { code: 0, output: '' }; }
+    if (command === 'tree') return { code: 0, output: '[{"id":"0:4","name":"app","type":"FRAME","width":100,"height":100}]' };
+    if (command === 'lint') return { code: 0, output: '{"errorCount":0,"warningCount":0,"infoCount":0,"messages":[]}' };
+    if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":8}' };
+    return { code: 0, output: '{}' };
+  };
+  const report = await analyzeDesign(project, {}, { roots: [fx.root], nodeBin: fx.node, runCommand });
+  assert.equal(report.previewValid, false);
+  assert.match(report.previewError, /100×100/);
+  assert.equal(report.previewDataUrl, '');
+  assert.equal(exported, false);
+  assert.equal(fs.existsSync(path.join(design, 'preview.png')), false);
 });
 
 test('OpenPencil lint 有规则问题并返回非零时仍生成质量报告', async () => {
@@ -178,4 +204,11 @@ test('代码生成锁记录实际使用的设计版本', () => {
   const lock = writeCodegenLock(project, { designHash: 'abc' }, { written: ['public/index.html'], contract: [], rounds: 1 });
   assert.equal(lock.designHash, 'abc');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project, '.taskflow', 'design', 'codegen-lock.json'))).written, ['public/index.html']);
+});
+
+test('无效 OpenPencil 布局不会覆盖已确认 HTML/CSS 几何结构', () => {
+  const prompt = codegenPrompt({ layoutValid: false, layoutWarning: '根节点 100×100', designHash: 'abc' });
+  assert.match(prompt, /不要采用其中的坐标、宽高或层级/);
+  assert.match(prompt, /HTML\/CSS 预览为准/);
+  assert.doesNotMatch(prompt, /唯一基准/);
 });

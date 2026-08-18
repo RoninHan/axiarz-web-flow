@@ -66,6 +66,11 @@ export default function UIConfirmStage() {
         </button>
       </div>
       {designQuality?.previewDataUrl && <div className="design-preview"><img src={designQuality.previewDataUrl} alt="OpenPencil 设计预览" /></div>}
+      {designQuality && designQuality.previewValid === false && <div className="design-preview-warning">
+        <b>OpenPencil 视觉预览不可用</b>
+        <span>{designQuality.previewError}</span>
+        <small>上方 HTML 页面仍是当前 UI 确认基准；节点树和质量检查结果已保留，但不会展示失真的白色方块。</small>
+      </div>}
       <div className="hint muted">右侧指令会修改 OpenPencil 设计并刷新下方预览；确认后，AI Coding 将读取当前设计版本、节点结构和视觉 Token。</div>
     </div>
   );

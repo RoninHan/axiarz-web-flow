@@ -36,6 +36,7 @@
 - OpenPencil 設計轉換後自動執行 info、lint、顏色、字體與間距分析，保存結構化質量報告並導出 PNG；UI 確認頁展示節點、錯誤、警告、字體數與設計預覽。
 - UI 確認階段的 Agent 對話支持 OpenPencil 增量修改：LLM 只規劃 set_text/fill/font_size/corner_radius/opacity/visible 白名單操作，服務端校驗節點 ID、類型和值域後編譯為固定 Plugin API 腳本。
 - AI Coding 接入 OpenPencil Design-to-Code 上下文：生成前抽取節點樹、顏色/字體/間距、Lint 與最近變更；存在設計稿時不再直接複製舊 UI 預覽，並以 SHA-256 `codegen-lock.json` 記錄實際使用的設計版本。
+- OpenPencil 預覽新增布局完整性門禁：按有效根 Frame 定向導出；對 HTML 導入後折疊成 100×100 的失真設計停止展示 PNG，明確回退至已確認 HTML/CSS，且 AI Coding 不再採用無效 `.fig` 幾何布局。
 - 設計修改前自動備份 `.taskflow/design/revisions/`，最近 50 次操作保存到 `changes.json`；寫回後重新執行質量分析並刷新預覽。
 
 ### 修復
