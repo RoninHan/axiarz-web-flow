@@ -40,11 +40,44 @@ async function runCLI(runtime, args, context = {}, options = {}) {
     registerCleanup: context.registerCleanup,
     env: { OPENPENCIL_MCP_ROOT: options.projectDir || options.cwd, TASKFLOW_OPENPENCIL_CLI: runtime.cli },
     onOutput: context.onOutput,
+    maxOutputBytes: options.maxOutputBytes,
+    captureOutput: options.captureOutput,
   });
   // lint 以非 0 表示发现规则问题；只要仍返回合法 JSON，就属于质量报告而不是执行故障。
-  const reportedFindings = options.acceptNonZeroJSON && parseJSON(result.output) !== null;
+  const reportedFindings = options.acceptNonZero || (options.acceptNonZeroJSON && parseJSON(result.output) !== null);
   if (result.code !== 0 && !reportedFindings) throw new Error(`OpenPencil ${args[0]} 失敗：${result.output.trim().slice(-1000)}`);
   return result;
+}
+
+const LINT_RULES = [
+  'no-hardcoded-colors', 'no-default-names', 'prefer-auto-layout', 'consistent-spacing',
+  'consistent-radius', 'color-contrast', 'touch-target-size', 'text-style-required',
+  'min-text-size', 'no-hidden-layers', 'no-deeply-nested', 'no-empty-frames',
+  'pixel-perfect', 'no-groups', 'effect-style-required', 'no-mixed-styles', 'no-detached-instances',
+];
+
+function mergeLintReports(reports) {
+  const messages = reports.flatMap((report) => Array.isArray(report?.messages) ? report.messages : []);
+  return {
+    messages,
+    errorCount: messages.filter((item) => item.severity === 'error').length,
+    warningCount: messages.filter((item) => item.severity === 'warning').length,
+    infoCount: messages.filter((item) => item.severity === 'info').length,
+  };
+}
+
+async function runLint(runtime, source, context, common) {
+  const result = await runCLI(runtime, ['lint', source, '--json'], context, { ...common, acceptNonZero: true, maxOutputBytes: 5000000, captureOutput: true });
+  const parsed = parseJSON(result.output);
+  if (parsed) return { result, report: parsed };
+  const parts = [];
+  for (const rule of LINT_RULES) {
+    const part = await runCLI(runtime, ['lint', source, '--rule', rule, '--json'], context, { ...common, acceptNonZero: true, maxOutputBytes: 1000000, captureOutput: true });
+    parts.push(parseJSON(part.output));
+  }
+  const valid = parts.filter(Boolean);
+  if (!valid.length) throw new Error('OpenPencil lint 返回了无法解析的截断报告');
+  return { result, report: mergeLintReports(valid) };
 }
 
 async function status(options = {}) {
@@ -101,9 +134,10 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
   const source = path.join(designDir, 'source.fig');
   if (!fs.existsSync(source) || fs.statSync(source).size === 0) throw new Error('缺少 OpenPencil source.fig，請先生成可編輯設計');
   const common = { ...options, cwd: designDir, projectDir };
-  const [infoResult, lintResult, colorsResult, typographyResult, spacingResult] = await Promise.all([
+  const quietContext = { ...context, onOutput: undefined };
+  const [infoResult, lintOutput, colorsResult, typographyResult, spacingResult] = await Promise.all([
     runCLI(runtime, ['info', source, '--json'], context, common),
-    runCLI(runtime, ['lint', source, '--json'], context, { ...common, acceptNonZeroJSON: true }),
+    runLint(runtime, source, quietContext, common),
     runCLI(runtime, ['analyze', 'colors', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'typography', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'spacing', source, '--json'], context, common),
@@ -118,11 +152,15 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
     design: '.taskflow/design/source.fig',
     preview: '.taskflow/design/preview.png',
     info: parseJSON(infoResult.output),
-    lint: parseJSON(lintResult.output),
+    lint: lintOutput.report,
     colors: parseJSON(colorsResult.output),
     typography: parseJSON(typographyResult.output),
     spacing: parseJSON(spacingResult.output),
   };
+  if (context.onOutput) {
+    const lint = report.lint || {};
+    context.onOutput(`OpenPencil lint 完成：错误 ${lint.errorCount || 0}，警告 ${lint.warningCount || 0}，提示 ${lint.infoCount || 0}\n`);
+  }
   fs.writeFileSync(path.join(designDir, 'quality-report.json'), JSON.stringify(report, null, 2));
   return { ...report, previewDataUrl: `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` };
 }

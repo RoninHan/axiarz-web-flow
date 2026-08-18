@@ -79,16 +79,45 @@ test('OpenPencil lint 有规则问题并返回非零时仍生成质量报告', a
   const design = path.join(project, '.taskflow', 'design');
   fs.mkdirSync(design, { recursive: true });
   fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
+  let lintLimit = 0;
+  const streamed = [];
+  const runCommand = async ({ args, maxOutputBytes }) => {
+    const command = args[1];
+    if (command === 'export') { fs.writeFileSync(args[args.indexOf('--output') + 1], 'PNG'); return { code: 0, output: '' }; }
+    if (command === 'lint') { lintLimit = maxOutputBytes; return { code: 1, output: '{"errorCount":0,"warningCount":2,"infoCount":1,"messages":[{"ruleId":"no-hardcoded-colors"}]}' }; }
+    if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":8}' };
+    return { code: 0, output: '{}' };
+  };
+  const report = await analyzeDesign(project, { onOutput: (text) => streamed.push(text) }, { roots: [fx.root], nodeBin: fx.node, runCommand });
+  assert.equal(report.lint.warningCount, 2);
+  assert.equal(report.lint.messages[0].ruleId, 'no-hardcoded-colors');
+  assert.equal(lintLimit, 5000000);
+  assert.match(streamed.at(-1), /警告 2/);
+});
+
+test('OpenPencil 全量 lint JSON 截断时按规则分批合并', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-lint-split-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
+  let ruleCalls = 0;
   const runCommand = async ({ args }) => {
     const command = args[1];
     if (command === 'export') { fs.writeFileSync(args[args.indexOf('--output') + 1], 'PNG'); return { code: 0, output: '' }; }
-    if (command === 'lint') return { code: 1, output: '{"errorCount":0,"warningCount":2,"infoCount":1,"messages":[{"ruleId":"no-hardcoded-colors"}]}' };
+    if (command === 'lint' && !args.includes('--rule')) return { code: 1, output: '{"messages":[' };
+    if (command === 'lint') {
+      ruleCalls += 1;
+      const rule = args[args.indexOf('--rule') + 1];
+      return { code: 1, output: JSON.stringify({ messages: rule === 'color-contrast' ? [{ ruleId: rule, severity: 'error' }] : [] }) };
+    }
     if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":8}' };
     return { code: 0, output: '{}' };
   };
   const report = await analyzeDesign(project, {}, { roots: [fx.root], nodeBin: fx.node, runCommand });
-  assert.equal(report.lint.warningCount, 2);
-  assert.equal(report.lint.messages[0].ruleId, 'no-hardcoded-colors');
+  assert.equal(ruleCalls, 17);
+  assert.equal(report.lint.errorCount, 1);
+  assert.equal(report.lint.messages[0].ruleId, 'color-contrast');
 });
 
 test('设计 Agent 拒绝任意操作、未知节点与越界值', () => {
