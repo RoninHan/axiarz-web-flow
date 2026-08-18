@@ -672,7 +672,8 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     set({ streamText: '' });
   },
   showToast: (msg) => {
-    set({ toastMsg: msg });
+    const compact = String(msg || '').replace(/\s+/g, ' ').trim();
+    set({ toastMsg: compact.length > 220 ? `${compact.slice(0, 217)}…` : compact });
     setTimeout(() => set({ toastMsg: '' }), 3000);
   },
 

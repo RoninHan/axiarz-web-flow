@@ -225,7 +225,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .modal-actions { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; }
 
 /* toast */
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; background: #111827; color: #fff; font-size: 12.5px; padding: 9px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; max-width: min(680px, calc(100vw - 48px)); background: #111827; color: #fff; font-size: 12.5px; line-height: 1.45; padding: 9px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.show { opacity: 1; }
 
 /* usage + complexity banner + ui fields */

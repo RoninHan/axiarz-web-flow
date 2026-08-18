@@ -41,7 +41,9 @@ async function runCLI(runtime, args, context = {}, options = {}) {
     env: { OPENPENCIL_MCP_ROOT: options.projectDir || options.cwd, TASKFLOW_OPENPENCIL_CLI: runtime.cli },
     onOutput: context.onOutput,
   });
-  if (result.code !== 0) throw new Error(`OpenPencil ${args[0]} 失敗：${result.output.trim().slice(-1000)}`);
+  // lint 以非 0 表示发现规则问题；只要仍返回合法 JSON，就属于质量报告而不是执行故障。
+  const reportedFindings = options.acceptNonZeroJSON && parseJSON(result.output) !== null;
+  if (result.code !== 0 && !reportedFindings) throw new Error(`OpenPencil ${args[0]} 失敗：${result.output.trim().slice(-1000)}`);
   return result;
 }
 
@@ -101,7 +103,7 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
   const common = { ...options, cwd: designDir, projectDir };
   const [infoResult, lintResult, colorsResult, typographyResult, spacingResult] = await Promise.all([
     runCLI(runtime, ['info', source, '--json'], context, common),
-    runCLI(runtime, ['lint', source, '--json'], context, common),
+    runCLI(runtime, ['lint', source, '--json'], context, { ...common, acceptNonZeroJSON: true }),
     runCLI(runtime, ['analyze', 'colors', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'typography', source, '--json'], context, common),
     runCLI(runtime, ['analyze', 'spacing', source, '--json'], context, common),

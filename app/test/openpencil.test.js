@@ -73,6 +73,24 @@ test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'quality-report.json'))).lint.errorCount, 0);
 });
 
+test('OpenPencil lint 有规则问题并返回非零时仍生成质量报告', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-lint-findings-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
+  const runCommand = async ({ args }) => {
+    const command = args[1];
+    if (command === 'export') { fs.writeFileSync(args[args.indexOf('--output') + 1], 'PNG'); return { code: 0, output: '' }; }
+    if (command === 'lint') return { code: 1, output: '{"errorCount":0,"warningCount":2,"infoCount":1,"messages":[{"ruleId":"no-hardcoded-colors"}]}' };
+    if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":8}' };
+    return { code: 0, output: '{}' };
+  };
+  const report = await analyzeDesign(project, {}, { roots: [fx.root], nodeBin: fx.node, runCommand });
+  assert.equal(report.lint.warningCount, 2);
+  assert.equal(report.lint.messages[0].ruleId, 'no-hardcoded-colors');
+});
+
 test('设计 Agent 拒绝任意操作、未知节点与越界值', () => {
   const nodes = [{ id: '0:1', type: 'TEXT', name: 'Title' }];
   assert.throws(() => validateOperations([{ op: 'eval', nodeId: '0:1', value: 'process.exit()' }], nodes), /不支持/);

@@ -22,7 +22,7 @@ export default function UIConfirmStage() {
       setDesignPath(result.path);
       const report = await tfCall(() => tf.analyzeOpenPencilDesign(currentProject));
       setDesignQuality(report);
-      showToast(`OpenPencil 设计已生成并检查：${result.path}`);
+      showToast(`OpenPencil 设计检查完成：错误 ${report.lint?.errorCount ?? 0}，警告 ${report.lint?.warningCount ?? 0}`);
     } catch (error) { showToast(error instanceof Error ? error.message : String(error)); }
     finally { setImporting(false); }
   };
@@ -66,7 +66,7 @@ export default function UIConfirmStage() {
         </button>
       </div>
       {designQuality?.previewDataUrl && <div className="design-preview"><img src={designQuality.previewDataUrl} alt="OpenPencil 设计预览" /></div>}
-      <div className="hint muted">右侧指令在本阶段会修改 OpenPencil 设计并刷新下方预览；上方 HTML 仍是原始生成结果。设计到 AI Coding 同步将在下一阶段接入。</div>
+      <div className="hint muted">右侧指令会修改 OpenPencil 设计并刷新下方预览；确认后，AI Coding 将读取当前设计版本、节点结构和视觉 Token。</div>
     </div>
   );
 }
