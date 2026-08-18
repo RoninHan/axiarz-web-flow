@@ -299,6 +299,14 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
         contractIssues: st?.contractIssues || [],
         changeRequests: Array.isArray(changes) ? changes : [],
       });
+      // uiPreviewUrl 是本机临时端口，renderer 重载后不会持久化；若阶段 3 已有产物则重新挂载。
+      const uiStatus = workflow.stages['3'];
+      if (['review', 'done', 'interrupted'].includes(uiStatus)) {
+        try {
+          const srv = await tfCall(() => tf.serveUI(dir));
+          if (dir === get().currentProject) set({ uiPreviewUrl: srv.url });
+        } catch { /* 預覽文件不存在時保持空狀態，避免影響其他恢復資料 */ }
+      }
     } catch { /* 無續跑狀態 */ }
   },
 
