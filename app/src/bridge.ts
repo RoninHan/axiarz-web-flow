@@ -34,12 +34,13 @@ export interface TaskflowBridge {
   generateSpec: (dir: string, requirement: string, jobId?: string) => Promise<unknown>;
   assessComplexity: (spec: unknown) => Promise<{ tier: string; gatePlan: Record<string, string>; reasons?: string[] }>;
   generateCode: (dir: string, jobId?: string) => Promise<{ written: string[]; contract: string[]; rounds: number }>;
-  generateUI: (dir: string, jobId?: string) => Promise<{ written: string[] }>;
+  generateOpenPencilDesign: (dir: string, jobId?: string) => Promise<{ path: string; bytes: number; manifest: Record<string, unknown>; quality: DesignQuality }>;
   serveUI: (dir: string) => Promise<{ url: string }>;
   saveTweaks: (dir: string, tweaks: unknown[]) => Promise<void>;
   getOpenPencilStatus: () => Promise<{ available: boolean; version: string | null; source: string | null; error: string | null }>;
   importOpenPencilDesign: (dir: string) => Promise<{ path: string; bytes: number; manifest: Record<string, unknown> }>;
   analyzeOpenPencilDesign: (dir: string) => Promise<DesignQuality>;
+  readOpenPencilDesignState: (dir: string) => Promise<{ path: string; manifest: Record<string, unknown>; quality: DesignQuality } | null>;
   modifyOpenPencilDesign: (dir: string, instruction: string) => Promise<{ summary: string; operations: Array<{ op: string; nodeId: string; value: unknown }>; quality: DesignQuality }>;
   saveChanges: (dir: string, list: string[]) => Promise<void>;
   readChanges: (dir: string) => Promise<string[]>;

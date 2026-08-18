@@ -116,6 +116,7 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 19 OpenPencil 設計質量門禁已完成:生成 `.fig` 後自動分析頁面/節點、顏色、字體、間距與 Lint，輸出 `.taskflow/design/quality-report.json` 和 `preview.png`，UI 顯示錯誤/警告與設計預覽。當前為可見的人工確認門禁，尚未自動修復設計問題。
 - Phase 20 OpenPencil Design Agent 已完成:UI 確認階段的右側對話會將自然語言要求規劃為白名單節點操作，校驗節點/類型/值域後由固定 Figma Plugin API 腳本寫回 `.fig`；每次修改前保留 revision，之後自動復檢並保存最近 50 次變更。未執行模型生成的任意 JavaScript。
 - Phase 21 OpenPencil Design-to-Code 已完成:AI Coding 讀取已確認 `.fig` 的節點樹、視覺 Token、質量報告與最近變更，以設計稿作為前端生成的最高優先級基準；每次生成保存 SHA-256 設計版本鎖，避免修改設計後仍沿用舊 HTML。
+- Phase 22 階段邊界重構已完成:UI 確認直接由規格生成 OpenPencil 原生 `.pen`/`.fig` 設計，不再提前生成 HTML/CSS/業務 JavaScript；預覽由 OpenPencil 從 `.fig` 導出 SVG，重新載入可恢復。確認後才由 AI Coding 讀取設計節點與 Token 生成真正前後端。
 - pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。

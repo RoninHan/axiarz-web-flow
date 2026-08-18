@@ -5,7 +5,7 @@ const net = require('net');
 const http = require('http');
 const { spawn } = require('child_process');
 const project = require('./services/project');
-const { generateSpec, generateUI, setProgressHandler, getUsage, resetUsage } = require('./services/llm');
+const { generateSpec, setProgressHandler, getUsage, resetUsage } = require('./services/llm');
 const engine = require('./services/engine');
 const { assessComplexity } = require('./services/complexity');
 const { resolveStack } = require('./services/stacks');
@@ -317,21 +317,13 @@ ipcMain.handle('file:open-external', (_e, { dir, rel }) => {
   return shell.openPath(fp);
 });
 
-// 階段 3:LLM 生成 UI 預覽 → 寫入 .taskflow/ui-preview/
-ipcMain.handle('llm:ui', async (_e, { dir, jobId }) => {
+// 階段 3:规格 → OpenPencil 原生设计；不生成 HTML/CSS/JS。
+ipcMain.handle('openpencil:generate', async (_e, { dir, jobId }) => {
   try {
-    const spec = project.readSpec(dir);
-    if (!spec) throw new Error('缺少規格 — 請先完成規格確認');
-    const tweaks = project.readTweaks(dir);
-    const out = await generateUI(spec, tweaks, undefined, jobContext(jobId, dir, 3));
-    const files = (out && out.files) || out;   // 兼容 {files:{...}} 與直接映射
-    if (!files || !files['index.html'] || !files['index.html'].trim()) throw new Error('生成結果的 index.html 為空');
-    project.writeUI(dir, files);
-    const htmlPath = path.join(dir, '.taskflow', 'ui-preview', 'index.html');
-    if (!fs.existsSync(htmlPath) || fs.statSync(htmlPath).size === 0) throw new Error('生成結果缺少有效 index.html');
-    return { written: Object.keys(files) };
+    return await openpencil.generateDesign(dir, undefined, jobContext(jobId, dir, 3), { resourcesPath: process.resourcesPath });
   } catch (e) { return { error: e.message }; }
 });
+ipcMain.handle('openpencil:read-state', (_e, dir) => openpencil.readDesignState(dir));
 ipcMain.handle('ui:serve', async (_e, dir) => {
   try { return { url: await serveUI(dir) }; } catch (e) { return { error: e.message }; }
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 22 — OpenPencil 原生設計階段
+
+- UI 確認改為 Spec → 受控設計藍圖 → 原生 OpenPencil `.pen`/`.fig`，移除第三階段 HTML/CSS/JavaScript 生成與本機靜態服務依賴。
+- OpenPencil 原生設計包含固定畫板、頁面、Auto Layout 與顏色變量；LLM 只輸出經服務端校驗的設計藍圖 JSON，不能執行任意代碼。
+- 設計預覽改由 OpenPencil 直接從 `.fig` 導出 SVG，修復無界面 PNG 導出缺少中文字形的問題；重新載入可恢復設計、質量報告與預覽。
+- AI Coding 明確作為 Design-to-Code 邊界：只在第四階段從已確認 `.fig` 節點、Token、Lint 和設計版本生成前後端。
+- 驗證更新為 90 項單元測試與 27 項桌面冒煙測試全部通過。
+
 本文件記錄 TaskFlow 應用版本變更(版本源:`app/package.json` 的 `version` 欄位)。
 
 ## [Unreleased]

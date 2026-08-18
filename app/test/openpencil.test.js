@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateOperations } = require('../services/openpencil');
+const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations } = require('../services/openpencil');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-'));
@@ -50,6 +50,28 @@ test('OpenPencil import 生成受控 design 产物与 manifest', async () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.taskflow', 'design', 'manifest.json'))).summary.pages, 1);
 });
 
+test('规格设计蓝图被校验并编译为固定尺寸原生 Pen 节点', () => {
+  const blueprint = validateBlueprint({
+    productName: '工单系统', theme: { primary: '#0f172a', accent: '#2563eb', background: '#f8fafc' },
+    screens: [{ id: 'tickets', name: '工单列表', type: 'list', description: '查看工单', sections: [{ title: '列表', items: ['标题', '状态'] }] }],
+  }, {});
+  const pen = compilePenDocument(blueprint);
+  assert.equal(pen.children[0].width, 1440);
+  assert.ok(pen.children[0].height >= 920);
+  assert.equal(pen.children[0].children[0].width, 1360);
+  assert.equal(pen.children[0].children[0].height, 800);
+  assert.equal(pen.variables['--accent'].value, '#2563EB');
+  assert.match(JSON.stringify(pen), /fill_container/);
+  assert.doesNotMatch(JSON.stringify(pen), /<html|javascript/i);
+});
+
+test('设计蓝图拒绝空页面并限制非法颜色和类型', () => {
+  assert.throws(() => validateBlueprint({ screens: [] }, {}), /没有有效页面/);
+  const result = validateBlueprint({ theme: { primary: 'red' }, screens: [{ name: 'A', type: 'unknown', sections: [] }] }, {});
+  assert.equal(result.theme.primary, '#0F172A');
+  assert.equal(result.screens[0].type, 'dashboard');
+});
+
 test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
   const fx = fixture();
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-analyze-'));
@@ -70,7 +92,7 @@ test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
   const report = await analyzeDesign(project, {}, { roots: [fx.root], nodeBin: fx.node, runCommand });
   assert.equal(report.info.totalNodes, 8);
   assert.equal(report.lint.warningCount, 2);
-  assert.equal(fs.readFileSync(path.join(design, 'preview.png'), 'utf8'), 'PNG');
+  assert.equal(fs.readFileSync(path.join(design, 'preview.svg'), 'utf8'), 'PNG');
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'quality-report.json'))).lint.errorCount, 0);
   assert.equal(report.previewRoot.id, '0:1');
 });
@@ -81,7 +103,7 @@ test('OpenPencil 折叠为 100x100 时拒绝展示失真预览', async () => {
   const design = path.join(project, '.taskflow', 'design');
   fs.mkdirSync(design, { recursive: true });
   fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
-  fs.writeFileSync(path.join(design, 'preview.png'), 'STALE');
+  fs.writeFileSync(path.join(design, 'preview.svg'), 'STALE');
   let exported = false;
   const runCommand = async ({ args }) => {
     const command = args[1];
@@ -96,7 +118,7 @@ test('OpenPencil 折叠为 100x100 时拒绝展示失真预览', async () => {
   assert.match(report.previewError, /100×100/);
   assert.equal(report.previewDataUrl, '');
   assert.equal(exported, false);
-  assert.equal(fs.existsSync(path.join(design, 'preview.png')), false);
+  assert.equal(fs.existsSync(path.join(design, 'preview.svg')), false);
 });
 
 test('OpenPencil lint 有规则问题并返回非零时仍生成质量报告', async () => {

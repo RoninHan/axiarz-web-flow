@@ -127,6 +127,118 @@ async function importPreview(projectDir, context = {}, options = {}) {
   return { path: '.taskflow/design/source.fig', bytes: fs.statSync(output).size, manifest };
 }
 
+const DESIGN_SYSTEM = `你是产品 UI 设计师。根据产品规格规划桌面 Web 应用界面，只输出 JSON：
+{"productName":"产品名","theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","type":"auth|dashboard|list|form|detail","description":"页面目标","sections":[{"title":"区块标题","items":["界面项目"]}]}]}。
+要求：覆盖主要功能和角色流程；2–6 个页面；每页 1–4 个区块，每区块 1–6 个项目；颜色必须为 #RRGGBB；不要输出 HTML、CSS、JavaScript 或 Markdown。`;
+
+function validateBlueprint(raw, spec) {
+  const hex = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : fallback;
+  const allowedTypes = new Set(['auth', 'dashboard', 'list', 'form', 'detail']);
+  const fallbackName = String(spec?.name || spec?.projectName || 'AI 产品').slice(0, 60);
+  const screens = (Array.isArray(raw?.screens) ? raw.screens : []).slice(0, 6).map((screen, index) => ({
+    id: String(screen?.id || `screen-${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40),
+    name: String(screen?.name || `页面 ${index + 1}`).slice(0, 60),
+    type: allowedTypes.has(screen?.type) ? screen.type : 'dashboard',
+    description: String(screen?.description || '').slice(0, 160),
+    sections: (Array.isArray(screen?.sections) ? screen.sections : []).slice(0, 4).map((section, sectionIndex) => ({
+      title: String(section?.title || `区块 ${sectionIndex + 1}`).slice(0, 60),
+      items: (Array.isArray(section?.items) ? section.items : []).slice(0, 6).map((item) => String(item).slice(0, 80)),
+    })).filter((section) => section.items.length),
+  }));
+  if (!screens.length) throw new Error('设计蓝图没有有效页面');
+  return {
+    productName: String(raw?.productName || fallbackName).slice(0, 60),
+    theme: {
+      primary: hex(raw?.theme?.primary, '#0F172A'),
+      accent: hex(raw?.theme?.accent, '#2563EB'),
+      background: hex(raw?.theme?.background, '#F8FAFC'),
+    },
+    screens,
+  };
+}
+
+function compilePenDocument(blueprint) {
+  let sequence = 0;
+  const id = (prefix) => `${prefix}-${++sequence}`;
+  const text = (name, content, size = 16, color = '$--text', weight = 400, extra = {}) => ({
+    id: id('text'), type: 'text', name, content, fontFamily: 'Inter', fontSize: size, fontWeight: weight, fill: color, ...extra,
+  });
+  const frame = (name, props = {}, children = []) => ({ id: id('frame'), type: 'frame', name, ...props, children });
+  const sectionCard = (section) => frame(section.title, {
+    width: 'fill_container', layout: 'vertical', gap: 14, padding: 22, fill: '$--surface', cornerRadius: 14,
+    stroke: { fill: '$--border', thickness: 1, align: 'inside' },
+  }, [
+    text(`${section.title}-title`, section.title, 18, '$--text', 600),
+    ...section.items.map((item) => frame(item, { width: 'fill_container', layout: 'horizontal', gap: 10, alignItems: 'center' }, [
+      frame('indicator', { width: 8, height: 8, fill: '$--accent', cornerRadius: 4 }),
+      text(`${section.title}-item`, item, 14, '$--muted', 400),
+    ])),
+  ]);
+  const screens = blueprint.screens.map((screen, index) => {
+    const header = frame('Top Navigation', {
+      width: 'fill_container', height: 76, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 28], fill: '$--primary',
+    }, [
+      text('Product Name', blueprint.productName, 20, '#FFFFFF', 700),
+      text('Screen Name', screen.name, 14, '#CBD5E1', 500),
+    ]);
+    const heading = frame('Page Heading', { width: 'fill_container', layout: 'vertical', gap: 8 }, [
+      text('Page Title', screen.name, 30, '$--text', 700),
+      text('Page Description', screen.description || '完成当前页面的核心任务', 15, '$--muted', 400),
+    ]);
+    const sections = screen.sections.length ? screen.sections : [{ title: '主要内容', items: ['等待补充页面内容'] }];
+    const content = frame('Content', { width: 'fill_container', layout: 'vertical', gap: 20, padding: 32, fill: '$--background' }, [heading, ...sections.map(sectionCard)]);
+    return frame(`Screen ${index + 1} · ${screen.name}`, {
+      width: 1360, height: 800, layout: 'vertical', fill: '$--surface', cornerRadius: 18, clip: true,
+      stroke: { fill: '$--border', thickness: 1, align: 'inside' },
+    }, [header, content]);
+  });
+  return {
+    version: '1.0',
+    variables: {
+      '--primary': { type: 'color', value: blueprint.theme.primary },
+      '--accent': { type: 'color', value: blueprint.theme.accent },
+      '--background': { type: 'color', value: blueprint.theme.background },
+      '--surface': { type: 'color', value: '#FFFFFF' },
+      '--text': { type: 'color', value: '#0F172A' },
+      '--muted': { type: 'color', value: '#64748B' },
+      '--border': { type: 'color', value: '#E2E8F0' },
+    },
+    children: [frame(`${blueprint.productName} · UI Design`, {
+      x: 0, y: 0, width: 1440, height: screens.length * 840 + 80, layout: 'vertical', gap: 40, padding: 40, fill: '$--background',
+    }, screens)],
+  };
+}
+
+async function generateDesign(projectDir, settings, context = {}, options = {}) {
+  const runtime = resolveRuntime(options);
+  if (!runtime) throw new Error('OpenPencil CLI 不可用，无法生成原生设计');
+  const specPath = path.join(projectDir, '.taskflow', 'spec.json');
+  const spec = readJSON(specPath);
+  if (!spec) throw new Error('缺少 .taskflow/spec.json — 请先完成规格确认');
+  const user = `spec.json:\n${JSON.stringify(spec, null, 2).slice(0, 24000)}`;
+  savePrompt(context, 'openpencil-design-plan', DESIGN_SYSTEM, user);
+  const rawBlueprint = options.planBlueprint
+    ? await options.planBlueprint(spec)
+    : extractJSON(await callLLM({ system: DESIGN_SYSTEM, user }, settings, { ...context, operation: 'OpenPencil 设计蓝图' }));
+  const blueprint = validateBlueprint(rawBlueprint, spec);
+  const designDir = path.join(projectDir, '.taskflow', 'design');
+  fs.mkdirSync(designDir, { recursive: true });
+  const penPath = path.join(designDir, 'source.pen');
+  const figPath = path.join(designDir, 'source.fig');
+  fs.writeFileSync(penPath, JSON.stringify(compilePenDocument(blueprint), null, 2));
+  await runCLI(runtime, ['convert', penPath, '--format', 'fig', '--output', figPath], context, { ...options, cwd: designDir, projectDir, captureOutput: true });
+  if (!fs.existsSync(figPath) || fs.statSync(figPath).size === 0) throw new Error('OpenPencil 未生成有效 source.fig');
+  const manifest = {
+    schemaVersion: 2, tool: 'openpencil', version: runtime.version, createdAt: new Date().toISOString(),
+    source: '.taskflow/spec.json', blueprint: '.taskflow/design/blueprint.json', pen: '.taskflow/design/source.pen', design: '.taskflow/design/source.fig', preview: '.taskflow/design/preview.svg',
+    generator: 'native-pen', screens: blueprint.screens.map(({ id, name, type }) => ({ id, name, type })),
+  };
+  fs.writeFileSync(path.join(designDir, 'blueprint.json'), JSON.stringify(blueprint, null, 2));
+  fs.writeFileSync(path.join(designDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  const quality = await analyzeDesign(projectDir, context, options);
+  return { path: '.taskflow/design/source.fig', bytes: fs.statSync(figPath).size, manifest, quality };
+}
+
 async function analyzeDesign(projectDir, context = {}, options = {}) {
   const runtime = resolveRuntime(options);
   if (!runtime) throw new Error('OpenPencil CLI 不可用，請先準備本地運行時');
@@ -150,9 +262,9 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
   const width = Number(root?.width || 0);
   const height = Number(root?.height || 0);
   const previewValid = width >= 320 && height >= 240 && width / height >= 0.25 && width / height <= 4;
-  const preview = path.join(designDir, 'preview.png');
+  const preview = path.join(designDir, 'preview.svg');
   if (previewValid) {
-    await runCLI(runtime, ['export', source, '--format', 'png', '--output', preview, '--node', root.id, '--scale', '1'], context, common);
+    await runCLI(runtime, ['export', source, '--format', 'svg', '--output', preview, '--node', root.id], context, common);
   } else {
     try { fs.unlinkSync(preview); } catch {}
   }
@@ -162,7 +274,7 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
     version: runtime.version,
     analyzedAt: new Date().toISOString(),
     design: '.taskflow/design/source.fig',
-    preview: previewValid ? '.taskflow/design/preview.png' : null,
+    preview: previewValid ? '.taskflow/design/preview.svg' : null,
     previewValid,
     previewError: previewValid ? null : `OpenPencil 导入布局无效：根节点 ${root?.name || '未知'} 为 ${width || 0}×${height || 0}，无法作为设计预览`,
     previewRoot: root ? { id: root.id, name: root.name, width, height } : null,
@@ -177,7 +289,9 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
     context.onOutput(`OpenPencil lint 完成：错误 ${lint.errorCount || 0}，警告 ${lint.warningCount || 0}，提示 ${lint.infoCount || 0}\n`);
   }
   fs.writeFileSync(path.join(designDir, 'quality-report.json'), JSON.stringify(report, null, 2));
-  return { ...report, previewDataUrl: previewValid ? `data:image/png;base64,${fs.readFileSync(preview).toString('base64')}` : '' };
+  const previewDataUrl = previewValid && fs.existsSync(preview)
+    ? `data:image/svg+xml;base64,${fs.readFileSync(preview).toString('base64')}` : '';
+  return { ...report, previewDataUrl };
 }
 
 function flattenTree(nodes, out = []) {
@@ -276,6 +390,22 @@ function readJSON(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 
+function readDesignState(projectDir) {
+  const designDir = path.join(projectDir, '.taskflow', 'design');
+  const manifest = readJSON(path.join(designDir, 'manifest.json'));
+  const quality = readJSON(path.join(designDir, 'quality-report.json'));
+  if (!manifest || !quality) return null;
+  const preview = path.join(designDir, 'preview.svg');
+  return {
+    path: manifest.design || '.taskflow/design/source.fig',
+    manifest,
+    quality: {
+      ...quality,
+      previewDataUrl: quality.previewValid && fs.existsSync(preview) ? `data:image/svg+xml;base64,${fs.readFileSync(preview).toString('base64')}` : '',
+    },
+  };
+}
+
 async function prepareCodegenContext(projectDir, context = {}, options = {}) {
   const designDir = path.join(projectDir, '.taskflow', 'design');
   const source = path.join(designDir, 'source.fig');
@@ -286,6 +416,7 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
   const tree = parseJSON(treeResult.output);
   if (!tree) throw new Error('OpenPencil 节点树解析失败');
   const quality = readJSON(path.join(designDir, 'quality-report.json'), {});
+  const blueprint = readJSON(path.join(designDir, 'blueprint.json'));
   const changes = readJSON(path.join(designDir, 'changes.json'), []);
   const designHash = crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex');
   const payload = {
@@ -296,6 +427,7 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
     layoutValid: quality.previewValid !== false,
     layoutWarning: quality.previewError || null,
     tree,
+    blueprint,
     tokens: { colors: quality.colors || null, typography: quality.typography || null, spacing: quality.spacing || null },
     quality: { info: quality.info || null, lint: quality.lint || null },
     recentChanges: changes.slice(-10),
@@ -328,4 +460,4 @@ function writeCodegenLock(projectDir, designContext, result = {}) {
   return lock;
 }
 
-module.exports = { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateOperations, compileOperations, parseJSON };
+module.exports = { resolveRuntime, status, generateDesign, readDesignState, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations, compileOperations, parseJSON };

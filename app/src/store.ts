@@ -282,11 +282,12 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     const dir = get().currentProject;
     if (!tf || !dir) return;
     try {
-      const [r, spec, changes, workflow] = await Promise.all([
+      const [r, spec, changes, workflow, designState] = await Promise.all([
         tfCall(() => tf.readState(dir)),
         tfCall(() => tf.readSpec(dir)),
         tfCall(() => tf.readChanges(dir)),
         tfCall(() => tf.getWorkflow(dir, true)),
+        tfCall(() => tf.readOpenPencilDesignState(dir)),
       ]);
       if (dir !== get().currentProject) return;
       const st = r as { activeStage?: number; statuses?: Record<string, string>; reqText?: string; chat?: { who: string; text: string }[]; contractIssues?: string[] };
@@ -298,15 +299,8 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
         chatLog: (st?.chat || []).map((c) => ({ who: (c.who === 'me' ? 'me' : 'ai') as 'ai' | 'me', text: c.text })),
         contractIssues: st?.contractIssues || [],
         changeRequests: Array.isArray(changes) ? changes : [],
+        designQuality: designState?.quality || null,
       });
-      // uiPreviewUrl 是本机临时端口，renderer 重载后不会持久化；若阶段 3 已有产物则重新挂载。
-      const uiStatus = workflow.stages['3'];
-      if (['review', 'done', 'interrupted'].includes(uiStatus)) {
-        try {
-          const srv = await tfCall(() => tf.serveUI(dir));
-          if (dir === get().currentProject) set({ uiPreviewUrl: srv.url });
-        } catch { /* 預覽文件不存在時保持空狀態，避免影響其他恢復資料 */ }
-      }
     } catch { /* 無續跑狀態 */ }
   },
 
@@ -363,7 +357,6 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     if (tf && dir) {
       try {
         if (id === 2) await tfCall(() => tf.saveSpec(dir, get().collectSpec()));
-        if (id === 3 && get().uiTweaks.length) await tfCall(() => tf.saveTweaks(dir, get().uiTweaks));
         const md = buildStageDoc(id, get());
         const name = DOC_NAMES[id];
         if (name && md) await tfCall(() => tf.writeDocs(dir, name, md));
@@ -432,12 +425,11 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
           get().chatAI('規格生成完成 — 請確認五塊內容。');
           get().persist();
         } else if (id === 3) {
-          await tfCall(() => tf.generateUI(dir, jobId));
-          const srv = await tfCall(() => tf.serveUI(dir));
+          const result = await tfCall(() => tf.generateOpenPencilDesign(dir, jobId));
           if (!isCurrent()) return;
-          set({ uiPreviewUrl: srv.url });
+          set({ designQuality: result.quality, uiPreviewUrl: null });
           await get().dispatchWorkflow({ type: 'STAGE_READY', stageId: 3 });
-          get().chatAI('UI 預覽已生成 — 請在真實預覽中檢查後確認。');
+          get().chatAI('OpenPencil 原生设计已生成 — 請檢查頁面、布局與視覺規範後確認。');
           get().persist();
         } else if (id === 4) {
           const r = await tfCall(() => tf.generateCode(dir, jobId));

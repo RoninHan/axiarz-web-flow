@@ -154,6 +154,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .design-metrics span.bad, .design-metrics span.bad b { color: var(--red); }
 .design-preview { margin-top: 10px; padding: 10px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; text-align: center; }
 .design-preview img { max-width: 100%; height: auto; }
+.native-design-preview { max-height: 620px; background: #E2E8F0; }
+.design-preview-empty { margin-top: 10px; min-height: 360px; display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); background: var(--panel2); }
 .design-preview-warning { margin-top: 10px; display: grid; gap: 5px; padding: 14px 16px; border: 1px solid #F59E0B; border-radius: 10px; background: #FFFBEB; color: #92400E; }
 .design-preview-warning span, .design-preview-warning small { line-height: 1.5; }
 .mock-app { background: #F8FAFC; padding: 14px; min-height: 240px; }
