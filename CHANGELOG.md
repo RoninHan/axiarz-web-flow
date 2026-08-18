@@ -1,5 +1,12 @@
 # Changelog
 
+## Phase 23 — 生產級 OpenPencil 頁面模板
+
+- 修復設計編譯器把輸入框、按鈕和表格退化成圓點文字清單的核心問題。
+- 設計藍圖新增字段、操作、列表列與指標語義，並按 auth/dashboard/list/form/detail 分別編譯真實控件、導航、指標卡、數據表格、分頁、詳情與操作區。
+- 增加控件缺省補全、固定文字尺寸與高度、WCAG AA 主色/強調色兜底，避免模型遺漏關鍵控件、文字重疊及低對比度。
+- 使用三頁工單系統進行真實 `.pen → .fig → SVG` 驗收，生成 199 個原生節點且 OpenPencil 對比度錯誤為 0；91 項單元測試和 27 項桌面冒煙測試通過。
+
 ## Phase 22 — OpenPencil 原生設計階段
 
 - UI 確認改為 Spec → 受控設計藍圖 → 原生 OpenPencil `.pen`/`.fig`，移除第三階段 HTML/CSS/JavaScript 生成與本機靜態服務依賴。

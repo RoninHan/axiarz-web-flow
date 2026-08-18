@@ -67,9 +67,32 @@ test('规格设计蓝图被校验并编译为固定尺寸原生 Pen 节点', () 
 
 test('设计蓝图拒绝空页面并限制非法颜色和类型', () => {
   assert.throws(() => validateBlueprint({ screens: [] }, {}), /没有有效页面/);
-  const result = validateBlueprint({ theme: { primary: 'red' }, screens: [{ name: 'A', type: 'unknown', sections: [] }] }, {});
+  const result = validateBlueprint({ theme: { primary: 'red', accent: '#FFFF00' }, screens: [{ name: 'A', type: 'unknown', sections: [] }] }, {});
   assert.equal(result.theme.primary, '#0F172A');
+  assert.equal(result.theme.accent, '#0F766E');
   assert.equal(result.screens[0].type, 'dashboard');
+});
+
+test('生产页面编译为真实认证控件、应用导航、指标和数据表格', () => {
+  const blueprint = validateBlueprint({ productName: '工单系统', screens: [
+    { name: '登录', type: 'auth', sections: [] },
+    { name: '总览', type: 'dashboard', sections: [] },
+    { name: '工单列表', type: 'list', columns: ['编号', '标题', '状态', '负责人'], sections: [] },
+    { name: '创建工单', type: 'form', fields: [{ label: '标题', kind: 'text', required: true }], actions: ['提交', '取消'], sections: [] },
+  ] }, {});
+  const serialized = JSON.stringify(compilePenDocument(blueprint));
+  assert.match(serialized, /Input · email/);
+  assert.match(serialized, /Input · password/);
+  assert.match(serialized, /Application Sidebar/);
+  assert.match(serialized, /Metric Grid/);
+  assert.match(serialized, /Data Table/);
+  assert.match(serialized, /Form Footer/);
+  assert.doesNotMatch(serialized, /indicator/);
+  const textNodes = [];
+  const visit = (node) => { if (node.type === 'text') textNodes.push(node); (node.children || []).forEach(visit); };
+  const pen = compilePenDocument(blueprint);
+  pen.children.forEach(visit);
+  assert.ok(textNodes.every((node) => node.width > 0 && node.height >= node.fontSize));
 });
 
 test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {

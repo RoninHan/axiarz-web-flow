@@ -127,19 +127,36 @@ async function importPreview(projectDir, context = {}, options = {}) {
   return { path: '.taskflow/design/source.fig', bytes: fs.statSync(output).size, manifest };
 }
 
-const DESIGN_SYSTEM = `你是产品 UI 设计师。根据产品规格规划桌面 Web 应用界面，只输出 JSON：
-{"productName":"产品名","theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","type":"auth|dashboard|list|form|detail","description":"页面目标","sections":[{"title":"区块标题","items":["界面项目"]}]}]}。
-要求：覆盖主要功能和角色流程；2–6 个页面；每页 1–4 个区块，每区块 1–6 个项目；颜色必须为 #RRGGBB；不要输出 HTML、CSS、JavaScript 或 Markdown。`;
+const DESIGN_SYSTEM = `你是资深 SaaS 产品设计师。根据产品规格规划可直接进入研发的桌面 Web 应用，只输出 JSON：
+{"productName":"产品名","theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","type":"auth|dashboard|list|form|detail","description":"页面目标","fields":[{"label":"字段名","kind":"text|email|password|select|textarea","placeholder":"提示","required":true}],"actions":["主要操作","次要操作"],"columns":["列表列名"],"stats":[{"label":"指标名","value":"示例值"}],"sections":[{"title":"区块标题","items":["真实内容或数据示例"]}]}]}。
+生产要求：覆盖主要角色和关键任务；2–6 个页面；认证页必须有账号、密码、提交动作和辅助入口；列表页必须有搜索/筛选、创建动作、4–7 列和数据示例；表单页必须有真实字段、必填态、取消/提交动作；仪表盘必须有 3–4 个指标和业务数据区；详情页必须有状态、元数据和主要操作。使用真实业务文案，不得把“输入框/按钮/表格”等控件描述当作最终界面内容。颜色必须为 #RRGGBB；不要输出 HTML、CSS、JavaScript 或 Markdown。`;
 
 function validateBlueprint(raw, spec) {
   const hex = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : fallback;
+  const luminance = (value) => {
+    const channels = value.slice(1).match(/.{2}/g).map((part) => parseInt(part, 16) / 255).map((part) => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4);
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  const darkForWhite = (value, fallback) => 1.05 / (luminance(value) + 0.05) >= 4.5 ? value : fallback;
   const allowedTypes = new Set(['auth', 'dashboard', 'list', 'form', 'detail']);
+  const allowedFieldKinds = new Set(['text', 'email', 'password', 'select', 'textarea']);
   const fallbackName = String(spec?.name || spec?.projectName || 'AI 产品').slice(0, 60);
   const screens = (Array.isArray(raw?.screens) ? raw.screens : []).slice(0, 6).map((screen, index) => ({
     id: String(screen?.id || `screen-${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40),
     name: String(screen?.name || `页面 ${index + 1}`).slice(0, 60),
     type: allowedTypes.has(screen?.type) ? screen.type : 'dashboard',
     description: String(screen?.description || '').slice(0, 160),
+    fields: (Array.isArray(screen?.fields) ? screen.fields : []).slice(0, 8).map((field, fieldIndex) => ({
+      label: String(field?.label || `字段 ${fieldIndex + 1}`).slice(0, 50),
+      kind: allowedFieldKinds.has(field?.kind) ? field.kind : 'text',
+      placeholder: String(field?.placeholder || `请输入${field?.label || ''}`).slice(0, 80),
+      required: Boolean(field?.required),
+    })),
+    actions: (Array.isArray(screen?.actions) ? screen.actions : []).slice(0, 4).map((item) => String(item).slice(0, 40)),
+    columns: (Array.isArray(screen?.columns) ? screen.columns : []).slice(0, 7).map((item) => String(item).slice(0, 40)),
+    stats: (Array.isArray(screen?.stats) ? screen.stats : []).slice(0, 4).map((item, statIndex) => ({
+      label: String(item?.label || `指标 ${statIndex + 1}`).slice(0, 40), value: String(item?.value || '—').slice(0, 24),
+    })),
     sections: (Array.isArray(screen?.sections) ? screen.sections : []).slice(0, 4).map((section, sectionIndex) => ({
       title: String(section?.title || `区块 ${sectionIndex + 1}`).slice(0, 60),
       items: (Array.isArray(section?.items) ? section.items : []).slice(0, 6).map((item) => String(item).slice(0, 80)),
@@ -149,8 +166,8 @@ function validateBlueprint(raw, spec) {
   return {
     productName: String(raw?.productName || fallbackName).slice(0, 60),
     theme: {
-      primary: hex(raw?.theme?.primary, '#0F172A'),
-      accent: hex(raw?.theme?.accent, '#2563EB'),
+      primary: darkForWhite(hex(raw?.theme?.primary, '#0F172A'), '#0F172A'),
+      accent: darkForWhite(hex(raw?.theme?.accent, '#0F766E'), '#0F766E'),
       background: hex(raw?.theme?.background, '#F8FAFC'),
     },
     screens,
@@ -160,37 +177,111 @@ function validateBlueprint(raw, spec) {
 function compilePenDocument(blueprint) {
   let sequence = 0;
   const id = (prefix) => `${prefix}-${++sequence}`;
-  const text = (name, content, size = 16, color = '$--text', weight = 400, extra = {}) => ({
-    id: id('text'), type: 'text', name, content, fontFamily: 'Inter', fontSize: size, fontWeight: weight, fill: color, ...extra,
-  });
+  const text = (name, content, size = 16, color = '$--text', weight = 400, extra = {}) => {
+    const lines = String(content).split('\n');
+    const measuredWidth = Math.min(720, Math.max(18, Array.from(lines.slice().sort((a, b) => b.length - a.length)[0] || '').length * size));
+    const measuredHeight = Math.ceil((extra.lineHeight || size * 1.35) * lines.length);
+    return { id: id('text'), type: 'text', name, content, fontFamily: 'IBM Plex Sans', fontSize: size, fontWeight: weight, fill: color, width: measuredWidth, height: measuredHeight, textGrowth: 'fixed-width', ...extra };
+  };
   const frame = (name, props = {}, children = []) => ({ id: id('frame'), type: 'frame', name, ...props, children });
-  const sectionCard = (section) => frame(section.title, {
-    width: 'fill_container', layout: 'vertical', gap: 14, padding: 22, fill: '$--surface', cornerRadius: 14,
-    stroke: { fill: '$--border', thickness: 1, align: 'inside' },
-  }, [
-    text(`${section.title}-title`, section.title, 18, '$--text', 600),
-    ...section.items.map((item) => frame(item, { width: 'fill_container', layout: 'horizontal', gap: 10, alignItems: 'center' }, [
-      frame('indicator', { width: 8, height: 8, fill: '$--accent', cornerRadius: 4 }),
-      text(`${section.title}-item`, item, 14, '$--muted', 400),
-    ])),
+  const button = (label, primary = true, width) => frame(`Button · ${label}`, {
+    width, height: 42, layout: 'horizontal', alignItems: 'center', justifyContent: 'center', padding: [0, 20],
+    fill: primary ? '$--accent' : '$--surface', cornerRadius: 8,
+    stroke: primary ? undefined : { fill: '$--border', thickness: 1, align: 'inside' },
+  }, [text('Button Label', label, 14, primary ? '#FFFFFF' : '$--text', 600)]);
+  const field = (item) => frame(`Field · ${item.label}`, { width: 'fill_container', layout: 'vertical', gap: 8 }, [
+    text('Field Label', `${item.label}${item.required ? ' *' : ''}`, 13, '$--text', 600),
+    frame(`Input · ${item.kind}`, {
+      width: 'fill_container', height: item.kind === 'textarea' ? 92 : 44, layout: 'horizontal', alignItems: 'center', padding: [0, 14],
+      fill: '$--surface', cornerRadius: 8, stroke: { fill: '$--border-strong', thickness: 1, align: 'inside' },
+    }, [text('Placeholder', item.placeholder || `请输入${item.label}`, 14, '$--muted')]),
   ]);
+  const defaultFields = (screen) => screen.type === 'auth'
+    ? [{ label: '电子邮箱', kind: 'email', placeholder: 'name@company.com', required: true }, { label: '密码', kind: 'password', placeholder: '请输入密码', required: true }]
+    : [{ label: '标题', kind: 'text', placeholder: '请输入标题', required: true }, { label: '描述', kind: 'textarea', placeholder: '补充详细信息', required: false }];
+  const sidebar = (active) => frame('Application Sidebar', { width: 224, height: 'fill_container', layout: 'vertical', gap: 12, padding: [26, 18], fill: '$--primary' }, [
+    text('Brand', blueprint.productName, 19, '#FFFFFF', 700),
+    text('Workspace', '工作空间', 11, '#94A3B8', 600, { letterSpacing: 1.2 }),
+    ...['总览', '工单', '客户', '团队', '设置'].map((label) => frame(`Nav · ${label}`, {
+      width: 'fill_container', height: 42, layout: 'horizontal', alignItems: 'center', padding: [0, 12], cornerRadius: 8,
+      fill: label === active ? '$--primary-active' : '$--primary',
+    }, [frame('Nav Icon', { width: 8, height: 8, cornerRadius: 4, fill: label === active ? '$--accent-soft' : '#64748B' }), text('Nav Label', label, 14, label === active ? '#FFFFFF' : '#CBD5E1', label === active ? 600 : 400)])),
+    frame('Sidebar Spacer', { width: 'fill_container', height: 'fill_container' }),
+    text('Signed In User', '管理员 · admin@company.com', 12, '#94A3B8', 400),
+  ]);
+  const topbar = (screen) => frame('Application Topbar', { width: 'fill_container', height: 64, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 30], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [
+    text('Breadcrumb', `工作空间  /  ${screen.name}`, 13, '$--muted'),
+    frame('Topbar Actions', { layout: 'horizontal', gap: 12, alignItems: 'center' }, [text('Help', '帮助', 13, '$--muted'), frame('Avatar', { width: 34, height: 34, cornerRadius: 17, fill: '$--accent-soft' })]),
+  ]);
+  const heading = (screen, actions = []) => frame('Page Heading', { width: 'fill_container', layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between' }, [
+    frame('Heading Copy', { layout: 'vertical', gap: 7 }, [text('Page Title', screen.name, 28, '$--text', 700), text('Page Description', screen.description || '管理当前业务流程与数据', 14, '$--muted')]),
+    frame('Page Actions', { layout: 'horizontal', gap: 10 }, actions.map((label, index) => button(label, index === 0))),
+  ]);
+  const table = (screen) => {
+    const columns = screen.columns.length ? screen.columns : ['编号', '标题', '状态', '负责人', '更新时间'];
+    const row = (values, header = false) => frame(header ? 'Table Header' : 'Table Row', { width: 'fill_container', height: header ? 44 : 56, layout: 'horizontal', alignItems: 'center', padding: [0, 16], fill: header ? '$--table-head' : '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, values.map((value, index) => text(`Cell · ${columns[index] || index}`, value, header ? 12 : 13, header ? '$--muted' : '$--text', header ? 600 : index === 0 ? 600 : 400, { width: index === 1 ? 280 : 150, textGrowth: 'fixed-width' })));
+    const samples = (screen.sections.flatMap((section) => section.items).filter(Boolean).slice(0, 3));
+    return frame('Data Table', { width: 'fill_container', layout: 'vertical', fill: '$--surface', cornerRadius: 12, clip: true, stroke: { fill: '$--border', thickness: 1, align: 'inside' } }, [
+      row(columns, true), ...[0, 1, 2, 3].map((index) => row(columns.map((column, columnIndex) => columnIndex === 0 ? `TK-${String(index + 101).padStart(4, '0')}` : columnIndex === 1 ? (samples[index % Math.max(samples.length, 1)] || `示例${screen.name} ${index + 1}`) : column.includes('状态') ? (index % 2 ? '处理中' : '待处理') : column.includes('时间') || column.includes('日期') ? `2026-08-${18 - index}` : column.includes('负责人') ? ['陈晨', '林晓', '王宁', '待分配'][index] : '—'))),
+      frame('Pagination', { width: 'fill_container', height: 52, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 16] }, [text('Total', '共 48 条记录', 12, '$--muted'), text('Pages', '上一页   1   2   3   下一页', 12, '$--text', 500)]),
+    ]);
+  };
+  const authScreen = (screen, index) => {
+    const fields = screen.fields.length ? screen.fields : defaultFields(screen);
+    const actions = screen.actions.length ? screen.actions : ['登录'];
+    return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: 800, layout: 'horizontal', fill: '$--surface', cornerRadius: 20, clip: true }, [
+      frame('Auth Brand Panel', { width: 570, height: 'fill_container', layout: 'vertical', justifyContent: 'space-between', padding: 54, fill: '$--primary' }, [
+        text('Brand', blueprint.productName, 22, '#FFFFFF', 700),
+        frame('Auth Message', { width: 'fill_container', layout: 'vertical', gap: 14 }, [text('Eyebrow', 'SECURE WORKSPACE', 12, '$--accent-soft', 700, { letterSpacing: 1.6 }), text('Headline Line 1', '让服务请求清晰有序', 36, '#FFFFFF', 700), text('Headline Line 2', '让协作处理全程可追踪', 36, '#FFFFFF', 700), text('Support Line 1', '统一受理、分派和跟踪内部工单', 16, '#CBD5E1'), text('Support Line 2', '帮助团队更快解决问题。', 16, '#CBD5E1')]),
+        text('Trust', '企业级权限 · 操作审计 · 数据隔离', 12, '#94A3B8'),
+      ]),
+      frame('Auth Form Area', { width: 'fill_container', height: 'fill_container', layout: 'vertical', alignItems: 'center', justifyContent: 'center', fill: '$--surface' }, [
+        frame('Auth Card', { width: 420, layout: 'vertical', gap: 22 }, [
+          frame('Auth Heading', { width: 'fill_container', layout: 'vertical', gap: 8 }, [text('Auth Title', screen.name, 30, '$--text', 700), text('Auth Description', screen.description || '使用企业账号继续', 14, '$--muted')]),
+          ...fields.map(field),
+          frame('Auth Helpers', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between' }, [text('Remember', '□ 记住我', 13, '$--muted'), text('Forgot', '忘记密码？', 13, '$--accent', 600)]),
+          button(actions[0], true, 'fill_container'),
+          text('Register Link', '还没有账号？ 联系管理员开通', 13, '$--muted'),
+        ]),
+      ]),
+    ]);
+  };
+  const appScreen = (screen, index) => {
+    const actions = screen.actions.length ? screen.actions : screen.type === 'list' ? [`新建${screen.name.replace(/列表|管理/g, '') || '记录'}`] : screen.type === 'form' ? ['保存', '取消'] : ['导出报告'];
+    let body;
+    if (screen.type === 'dashboard') {
+      const stats = screen.stats.length ? screen.stats : [{ label: '待处理', value: '24' }, { label: '处理中', value: '12' }, { label: '今日完成', value: '38' }, { label: '按时完成率', value: '92%' }];
+      body = frame('Dashboard Body', { width: 'fill_container', layout: 'vertical', gap: 20 }, [
+        frame('Metric Grid', { width: 'fill_container', layout: 'horizontal', gap: 16 }, stats.map((stat, statIndex) => frame(`Metric · ${stat.label}`, { width: 'fill_container', height: 116, layout: 'vertical', gap: 12, padding: 20, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Metric Label', stat.label, 13, '$--muted', 500), text('Metric Value', stat.value, 30, '$--text', 700), text('Metric Trend', statIndex % 2 ? '较上周 +8%' : '需要关注', 11, statIndex % 2 ? '$--success' : '$--warning', 600)]))),
+        table({ ...screen, columns: screen.columns.length ? screen.columns : ['编号', '最近工单', '状态', '负责人', '更新时间'] }),
+      ]);
+    } else if (screen.type === 'form') {
+      const fields = screen.fields.length ? screen.fields : defaultFields(screen);
+      body = frame('Form Card', { width: 820, layout: 'vertical', gap: 22, padding: 26, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [
+        text('Form Section Title', screen.sections[0]?.title || '基本信息', 18, '$--text', 600), ...fields.map(field),
+        frame('Form Footer', { width: 'fill_container', layout: 'horizontal', justifyContent: 'flex-end', gap: 10 }, [button(actions[1] || '取消', false), button(actions[0] || '保存', true)]),
+      ]);
+    } else if (screen.type === 'detail') {
+      const items = screen.sections.flatMap((section) => section.items).slice(0, 6);
+      body = frame('Detail Grid', { width: 'fill_container', layout: 'horizontal', gap: 20 }, [
+        frame('Primary Detail', { width: 'fill_container', layout: 'vertical', gap: 18, padding: 24, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Record Title', items[0] || `${screen.name} #TK-0101`, 20, '$--text', 600), text('Status Badge', '● 处理中', 13, '$--warning', 600), text('Description', items.slice(1).join(' · ') || '这里展示记录的完整描述、处理进展与相关信息。', 14, '$--muted', 400, { width: 650, textGrowth: 'fixed-width', lineHeight: 24 })]),
+        frame('Metadata', { width: 300, layout: 'vertical', gap: 18, padding: 24, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Metadata Title', '记录信息', 16, '$--text', 600), text('Metadata Rows', '负责人   陈晨\n优先级   高\n创建时间   2026-08-18\n更新时间   10 分钟前', 13, '$--muted', 400, { lineHeight: 28 })]),
+      ]);
+    } else {
+      body = frame('List Body', { width: 'fill_container', layout: 'vertical', gap: 16 }, [
+        frame('List Toolbar', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between', alignItems: 'center' }, [
+          frame('Filters', { layout: 'horizontal', gap: 10 }, [frame('Search Input', { width: 280, height: 40, layout: 'horizontal', alignItems: 'center', padding: [0, 14], fill: '$--surface', cornerRadius: 8, stroke: { fill: '$--border', thickness: 1 } }, [text('Search Placeholder', `搜索${screen.name}…`, 13, '$--muted')]), button('全部状态', false)]),
+          text('Result Count', '48 条结果', 12, '$--muted'),
+        ]), table(screen),
+      ]);
+    }
+    const active = screen.type === 'dashboard' ? '总览' : screen.name.includes('工单') ? '工单' : '总览';
+    return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: 800, layout: 'horizontal', fill: '$--background', cornerRadius: 20, clip: true }, [
+      sidebar(active), frame('Application Main', { width: 'fill_container', height: 'fill_container', layout: 'vertical', fill: '$--background' }, [topbar(screen), frame('Page Content', { width: 'fill_container', layout: 'vertical', gap: 24, padding: 30 }, [heading(screen, actions), body])]),
+    ]);
+  };
   const screens = blueprint.screens.map((screen, index) => {
-    const header = frame('Top Navigation', {
-      width: 'fill_container', height: 76, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 28], fill: '$--primary',
-    }, [
-      text('Product Name', blueprint.productName, 20, '#FFFFFF', 700),
-      text('Screen Name', screen.name, 14, '#CBD5E1', 500),
-    ]);
-    const heading = frame('Page Heading', { width: 'fill_container', layout: 'vertical', gap: 8 }, [
-      text('Page Title', screen.name, 30, '$--text', 700),
-      text('Page Description', screen.description || '完成当前页面的核心任务', 15, '$--muted', 400),
-    ]);
-    const sections = screen.sections.length ? screen.sections : [{ title: '主要内容', items: ['等待补充页面内容'] }];
-    const content = frame('Content', { width: 'fill_container', layout: 'vertical', gap: 20, padding: 32, fill: '$--background' }, [heading, ...sections.map(sectionCard)]);
-    return frame(`Screen ${index + 1} · ${screen.name}`, {
-      width: 1360, height: 800, layout: 'vertical', fill: '$--surface', cornerRadius: 18, clip: true,
-      stroke: { fill: '$--border', thickness: 1, align: 'inside' },
-    }, [header, content]);
+    return screen.type === 'auth' ? authScreen(screen, index) : appScreen(screen, index);
   });
   return {
     version: '1.0',
@@ -200,8 +291,14 @@ function compilePenDocument(blueprint) {
       '--background': { type: 'color', value: blueprint.theme.background },
       '--surface': { type: 'color', value: '#FFFFFF' },
       '--text': { type: 'color', value: '#0F172A' },
-      '--muted': { type: 'color', value: '#64748B' },
+      '--muted': { type: 'color', value: '#475569' },
       '--border': { type: 'color', value: '#E2E8F0' },
+      '--border-strong': { type: 'color', value: '#CBD5E1' },
+      '--primary-active': { type: 'color', value: '#1E293B' },
+      '--accent-soft': { type: 'color', value: '#99F6E4' },
+      '--table-head': { type: 'color', value: '#F1F5F9' },
+      '--success': { type: 'color', value: '#15803D' },
+      '--warning': { type: 'color', value: '#B45309' },
     },
     children: [frame(`${blueprint.productName} · UI Design`, {
       x: 0, y: 0, width: 1440, height: screens.length * 840 + 80, layout: 'vertical', gap: 40, padding: 40, fill: '$--background',
