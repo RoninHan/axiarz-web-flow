@@ -205,7 +205,7 @@ function compilePenDocument(blueprint) {
     ...['总览', '工单', '客户', '团队', '设置'].map((label) => frame(`Nav · ${label}`, {
       width: 'fill_container', height: 42, layout: 'horizontal', alignItems: 'center', padding: [0, 12, 0, 12], cornerRadius: 8,
       fill: label === active ? '$--primary-active' : '$--primary',
-    }, [frame('Nav Icon', { width: 8, height: 8, cornerRadius: 4, fill: label === active ? '$--accent-soft' : '#CBD5E1' }), text('Nav Label', label, 14, '#FFFFFF', label === active ? 600 : 400)])),
+    }, [text('Nav Label', label, 14, '#FFFFFF', label === active ? 600 : 400)])),
     frame('Sidebar Spacer', { width: 'fill_container', height: 'fill_container' }),
     text('Signed In User', '管理员 · admin@company.com', 12, '#FFFFFF', 400),
   ]);

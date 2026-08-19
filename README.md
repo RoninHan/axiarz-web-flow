@@ -121,6 +121,7 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 24 大型設計修改可靠性已完成:節點樹使用完整文件捕獲並壓縮後交給設計 Agent，避免超過輸出上限時解析為空；白名單增加文字水平對齊操作，可安全修改 LEFT/CENTER/RIGHT。
 - Phase 25 階段操作布局已完成:重跑、停止、退回、確認統一放置於階段卡片標題欄右上角，窄窗口下自動換行並保持右對齊。
 - Phase 26 原型幾何修復已完成:修正 OpenPencil 四邊 padding、側欄導航、指標卡溢出、動態表格列寬和分頁內距，並在重新生成設計前自動保存 revision；實際工單設計對比度錯誤為 0。
+- Phase 27 導航佔位清理已完成:移除側欄導航中的圓點假圖標，僅用背景與字重呈現激活狀態；正式圖標資源接入前不再生成無語義佔位圖形。
 - pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。

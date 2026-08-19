@@ -88,6 +88,7 @@ test('生产页面编译为真实认证控件、应用导航、指标和数据�
   assert.match(serialized, /Data Table/);
   assert.match(serialized, /Form Footer/);
   assert.doesNotMatch(serialized, /indicator/);
+  assert.doesNotMatch(serialized, /Nav Icon/);
   const textNodes = [];
   const visit = (node) => { if (node.type === 'text') textNodes.push(node); (node.children || []).forEach(visit); };
   const pen = compilePenDocument(blueprint);
