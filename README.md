@@ -118,6 +118,7 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 21 OpenPencil Design-to-Code 已完成:AI Coding 讀取已確認 `.fig` 的節點樹、視覺 Token、質量報告與最近變更，以設計稿作為前端生成的最高優先級基準；每次生成保存 SHA-256 設計版本鎖，避免修改設計後仍沿用舊 HTML。
 - Phase 22 階段邊界重構已完成:UI 確認直接由規格生成 OpenPencil 原生 `.pen`/`.fig` 設計，不再提前生成 HTML/CSS/業務 JavaScript；預覽由 OpenPencil 從 `.fig` 導出 SVG，重新載入可恢復。確認後才由 AI Coding 讀取設計節點與 Token 生成真正前後端。
 - Phase 23 生產頁面模板已完成:OpenPencil 編譯器按認證、儀表盤、列表、表單、詳情生成真實控件與業務結構，包含導航、搜索/篩選、數據表格、分頁、狀態、操作區和必填字段；具備缺省補全、文字幾何約束與 WCAG AA 色彩兜底。
+- Phase 24 大型設計修改可靠性已完成:節點樹使用完整文件捕獲並壓縮後交給設計 Agent，避免超過輸出上限時解析為空；白名單增加文字水平對齊操作，可安全修改 LEFT/CENTER/RIGHT。
 - pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。

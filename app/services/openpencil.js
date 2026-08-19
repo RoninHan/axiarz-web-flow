@@ -400,7 +400,7 @@ function flattenTree(nodes, out = []) {
 }
 
 function validateOperations(operations, nodes) {
-  const allowed = new Set(['set_text', 'set_fill', 'set_font_size', 'set_corner_radius', 'set_opacity', 'set_visible']);
+  const allowed = new Set(['set_text', 'set_text_align', 'set_fill', 'set_font_size', 'set_corner_radius', 'set_opacity', 'set_visible']);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   if (!Array.isArray(operations) || operations.length === 0 || operations.length > 20) throw new Error('设计 Agent 必须产生 1–20 个操作');
   return operations.map((operation) => {
@@ -410,6 +410,9 @@ function validateOperations(operations, nodes) {
     if (operation.op === 'set_text') {
       if (node.type !== 'TEXT') throw new Error(`set_text 只能用于 TEXT：${operation.nodeId}`);
       if (typeof operation.value !== 'string' || operation.value.length > 500) throw new Error('文字必须是 500 字以内字符串');
+    } else if (operation.op === 'set_text_align') {
+      if (node.type !== 'TEXT') throw new Error(`set_text_align 只能用于 TEXT：${operation.nodeId}`);
+      if (!['LEFT', 'CENTER', 'RIGHT'].includes(operation.value)) throw new Error('文字对齐必须是 LEFT、CENTER 或 RIGHT');
     } else if (operation.op === 'set_fill') {
       if (typeof operation.value !== 'string' || !/^#[0-9a-f]{6}$/i.test(operation.value)) throw new Error('颜色必须是 #RRGGBB');
     } else if (operation.op === 'set_visible') {
@@ -431,6 +434,7 @@ for (const operation of operations) {
   const node=figma.getNodeById(operation.nodeId);
   if (!node) throw new Error('node not found: '+operation.nodeId);
   if (operation.op==='set_text') node.characters=operation.value;
+  else if (operation.op==='set_text_align') node.textAlignHorizontal=operation.value;
   else if (operation.op==='set_visible') node.visible=operation.value;
   else if (operation.op==='set_opacity') node.opacity=operation.value;
   else if (operation.op==='set_font_size') node.fontSize=operation.value;
@@ -445,8 +449,8 @@ return {changed};`;
 }
 
 async function planDesignOperations(instruction, tree, settings, context = {}) {
-  const system = `你是 OpenPencil 设计修改规划器。根据节点树与用户要求，只输出 JSON：{"summary":"中文摘要","operations":[{"op":"set_text|set_fill|set_font_size|set_corner_radius|set_opacity|set_visible","nodeId":"现有节点 ID","value":"对应值"}]}。
-规则：只能使用节点树中存在的 ID；set_text/set_font_size 仅用于 TEXT；颜色必须 #RRGGBB；透明度 0–1；最多 20 个操作；无法安全完成时 operations 为空并在 summary 说明。`;
+  const system = `你是 OpenPencil 设计修改规划器。根据节点列表与用户要求，只输出 JSON：{"summary":"中文摘要","operations":[{"op":"set_text|set_text_align|set_fill|set_font_size|set_corner_radius|set_opacity|set_visible","nodeId":"现有节点 ID","value":"对应值"}]}。
+规则：只能使用节点列表中存在的 ID；set_text/set_text_align/set_font_size 仅用于 TEXT；set_text_align 值只能是 LEFT/CENTER/RIGHT；颜色必须 #RRGGBB；透明度 0–1；最多 20 个操作；无法安全完成时 operations 为空并在 summary 说明。`;
   const user = `节点树：\n${JSON.stringify(tree, null, 2)}\n\n修改要求：\n${instruction}`;
   savePrompt(context, 'openpencil-design-agent', system, user);
   const text = await callLLM({ system, user }, settings, { ...context, operation: 'OpenPencil 设计 JSON' });
@@ -461,12 +465,13 @@ async function modifyDesign(projectDir, instruction, settings, context = {}, opt
   const source = path.join(designDir, 'source.fig');
   if (!fs.existsSync(source) || fs.statSync(source).size === 0) throw new Error('请先在 UI 确认页生成 OpenPencil 可编辑设计');
   const common = { ...options, cwd: designDir, projectDir };
-  const treeResult = await runCLI(runtime, ['tree', source, '--json'], context, common);
+  const treeResult = await runCLI(runtime, ['tree', source, '--json'], { ...context, onOutput: undefined }, { ...common, captureOutput: true });
   const tree = parseJSON(treeResult.output);
   const nodes = flattenTree(tree);
+  if (!Array.isArray(tree) || !tree.length || !nodes.length) throw new Error('OpenPencil 节点树读取失败：source.fig 中未返回可定位节点，请重新生成设计后再试');
   const planned = options.planOperations
-    ? await options.planOperations(instruction, tree)
-    : await planDesignOperations(instruction, tree, settings, context);
+    ? await options.planOperations(instruction, nodes)
+    : await planDesignOperations(instruction, nodes, settings, context);
   const operations = validateOperations(planned.operations, nodes);
   const revisionDir = path.join(designDir, 'revisions');
   fs.mkdirSync(revisionDir, { recursive: true });
@@ -509,7 +514,7 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
   if (!fs.existsSync(source) || fs.statSync(source).size === 0) return null;
   const runtime = resolveRuntime(options);
   if (!runtime) throw new Error('存在 OpenPencil 设计稿，但本地 CLI 不可用，无法同步到代码生成');
-  const treeResult = await runCLI(runtime, ['tree', source, '--json', '--depth', '6'], context, { ...options, cwd: designDir, projectDir });
+  const treeResult = await runCLI(runtime, ['tree', source, '--json', '--depth', '6'], { ...context, onOutput: undefined }, { ...options, cwd: designDir, projectDir, captureOutput: true });
   const tree = parseJSON(treeResult.output);
   if (!tree) throw new Error('OpenPencil 节点树解析失败');
   const quality = readJSON(path.join(designDir, 'quality-report.json'), {});

@@ -196,6 +196,8 @@ test('设计 Agent 拒绝任意操作、未知节点与越界值', () => {
   assert.throws(() => validateOperations([{ op: 'eval', nodeId: '0:1', value: 'process.exit()' }], nodes), /不支持/);
   assert.throws(() => validateOperations([{ op: 'set_text', nodeId: '9:9', value: 'x' }], nodes), /不存在/);
   assert.throws(() => validateOperations([{ op: 'set_font_size', nodeId: '0:1', value: 999 }], nodes), /范围/);
+  assert.deepEqual(validateOperations([{ op: 'set_text_align', nodeId: '0:1', value: 'CENTER' }], nodes), [{ op: 'set_text_align', nodeId: '0:1', value: 'CENTER' }]);
+  assert.throws(() => validateOperations([{ op: 'set_text_align', nodeId: '0:1', value: 'MIDDLE' }], nodes), /LEFT/);
 });
 
 test('设计 Agent 备份、白名单写回、复检并保留历史', async () => {
@@ -205,9 +207,10 @@ test('设计 Agent 备份、白名单写回、复检并保留历史', async () =
   fs.mkdirSync(design, { recursive: true });
   fs.writeFileSync(path.join(design, 'source.fig'), 'ORIGINAL');
   let evalCode = '';
-  const runCommand = async ({ args }) => {
+  let treeCaptured = false;
+  const runCommand = async ({ args, captureOutput }) => {
     const command = args[1];
-    if (command === 'tree') return { code: 0, output: '[{"id":"0:1","name":"Title","type":"TEXT"}]' };
+    if (command === 'tree') { treeCaptured = captureOutput; return { code: 0, output: '[{"id":"0:1","name":"Title","type":"TEXT"}]' }; }
     if (command === 'eval') { evalCode = args[args.indexOf('--code') + 1]; return { code: 0, output: '{"changed":1}' }; }
     if (command === 'export') { fs.writeFileSync(args[args.indexOf('--output') + 1], 'PNG'); return { code: 0, output: '' }; }
     if (command === 'info') return { code: 0, output: '{"pages":1,"totalNodes":1}' };
@@ -219,9 +222,25 @@ test('设计 Agent 备份、白名单写回、复检并保留历史', async () =
     planOperations: async () => ({ summary: '更新标题', operations: [{ op: 'set_text', nodeId: '0:1', value: '完成' }] }),
   });
   assert.equal(result.summary, '更新标题');
+  assert.equal(treeCaptured, true);
   assert.match(evalCode, /set_text/);
   assert.equal(fs.readdirSync(path.join(design, 'revisions')).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'changes.json'))).length, 1);
+});
+
+test('设计 Agent 在节点树无法解析时停止调用模型并返回明确错误', async () => {
+  const fx = fixture();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-empty-tree-'));
+  const design = path.join(project, '.taskflow', 'design');
+  fs.mkdirSync(design, { recursive: true });
+  fs.writeFileSync(path.join(design, 'source.fig'), 'FIG');
+  let planned = false;
+  await assert.rejects(modifyDesign(project, '按钮文字居中', null, {}, {
+    roots: [fx.root], nodeBin: fx.node,
+    runCommand: async () => ({ code: 0, output: '' }),
+    planOperations: async () => { planned = true; return { operations: [] }; },
+  }), /节点树读取失败/);
+  assert.equal(planned, false);
 });
 
 test('代码生成上下文包含设计哈希、节点、Token 与最近变更', async () => {
