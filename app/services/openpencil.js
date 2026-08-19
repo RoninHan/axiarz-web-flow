@@ -185,31 +185,31 @@ function compilePenDocument(blueprint) {
   };
   const frame = (name, props = {}, children = []) => ({ id: id('frame'), type: 'frame', name, ...props, children });
   const button = (label, primary = true, width) => frame(`Button · ${label}`, {
-    width, height: 42, layout: 'horizontal', alignItems: 'center', justifyContent: 'center', padding: [0, 20],
+    width, height: 42, layout: 'horizontal', alignItems: 'center', justifyContent: 'center', padding: [0, 20, 0, 20],
     fill: primary ? '$--accent' : '$--surface', cornerRadius: 8,
     stroke: primary ? undefined : { fill: '$--border', thickness: 1, align: 'inside' },
   }, [text('Button Label', label, 14, primary ? '#FFFFFF' : '$--text', 600)]);
   const field = (item) => frame(`Field · ${item.label}`, { width: 'fill_container', layout: 'vertical', gap: 8 }, [
     text('Field Label', `${item.label}${item.required ? ' *' : ''}`, 13, '$--text', 600),
     frame(`Input · ${item.kind}`, {
-      width: 'fill_container', height: item.kind === 'textarea' ? 92 : 44, layout: 'horizontal', alignItems: 'center', padding: [0, 14],
+      width: 'fill_container', height: item.kind === 'textarea' ? 92 : 44, layout: 'horizontal', alignItems: 'center', padding: [0, 14, 0, 14],
       fill: '$--surface', cornerRadius: 8, stroke: { fill: '$--border-strong', thickness: 1, align: 'inside' },
     }, [text('Placeholder', item.placeholder || `请输入${item.label}`, 14, '$--muted')]),
   ]);
   const defaultFields = (screen) => screen.type === 'auth'
     ? [{ label: '电子邮箱', kind: 'email', placeholder: 'name@company.com', required: true }, { label: '密码', kind: 'password', placeholder: '请输入密码', required: true }]
     : [{ label: '标题', kind: 'text', placeholder: '请输入标题', required: true }, { label: '描述', kind: 'textarea', placeholder: '补充详细信息', required: false }];
-  const sidebar = (active) => frame('Application Sidebar', { width: 224, height: 'fill_container', layout: 'vertical', gap: 12, padding: [26, 18], fill: '$--primary' }, [
+  const sidebar = (active) => frame('Application Sidebar', { width: 224, height: 'fill_container', layout: 'vertical', gap: 12, padding: [26, 18, 26, 18], fill: '$--primary' }, [
     text('Brand', blueprint.productName, 19, '#FFFFFF', 700),
-    text('Workspace', '工作空间', 11, '#94A3B8', 600, { letterSpacing: 1.2 }),
+    text('Workspace', '工作空间', 11, '#FFFFFF', 600, { letterSpacing: 1.2 }),
     ...['总览', '工单', '客户', '团队', '设置'].map((label) => frame(`Nav · ${label}`, {
-      width: 'fill_container', height: 42, layout: 'horizontal', alignItems: 'center', padding: [0, 12], cornerRadius: 8,
+      width: 'fill_container', height: 42, layout: 'horizontal', alignItems: 'center', padding: [0, 12, 0, 12], cornerRadius: 8,
       fill: label === active ? '$--primary-active' : '$--primary',
-    }, [frame('Nav Icon', { width: 8, height: 8, cornerRadius: 4, fill: label === active ? '$--accent-soft' : '#64748B' }), text('Nav Label', label, 14, label === active ? '#FFFFFF' : '#CBD5E1', label === active ? 600 : 400)])),
+    }, [frame('Nav Icon', { width: 8, height: 8, cornerRadius: 4, fill: label === active ? '$--accent-soft' : '#CBD5E1' }), text('Nav Label', label, 14, '#FFFFFF', label === active ? 600 : 400)])),
     frame('Sidebar Spacer', { width: 'fill_container', height: 'fill_container' }),
-    text('Signed In User', '管理员 · admin@company.com', 12, '#94A3B8', 400),
+    text('Signed In User', '管理员 · admin@company.com', 12, '#FFFFFF', 400),
   ]);
-  const topbar = (screen) => frame('Application Topbar', { width: 'fill_container', height: 64, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 30], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [
+  const topbar = (screen) => frame('Application Topbar', { width: 'fill_container', height: 64, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 30, 0, 30], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [
     text('Breadcrumb', `工作空间  /  ${screen.name}`, 13, '$--muted'),
     frame('Topbar Actions', { layout: 'horizontal', gap: 12, alignItems: 'center' }, [text('Help', '帮助', 13, '$--muted'), frame('Avatar', { width: 34, height: 34, cornerRadius: 17, fill: '$--accent-soft' })]),
   ]);
@@ -219,11 +219,14 @@ function compilePenDocument(blueprint) {
   ]);
   const table = (screen) => {
     const columns = screen.columns.length ? screen.columns : ['编号', '标题', '状态', '负责人', '更新时间'];
-    const row = (values, header = false) => frame(header ? 'Table Header' : 'Table Row', { width: 'fill_container', height: header ? 44 : 56, layout: 'horizontal', alignItems: 'center', padding: [0, 16], fill: header ? '$--table-head' : '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, values.map((value, index) => text(`Cell · ${columns[index] || index}`, value, header ? 12 : 13, header ? '$--muted' : '$--text', header ? 600 : index === 0 ? 600 : 400, { width: index === 1 ? 280 : 150, textGrowth: 'fixed-width' })));
+    const wideIndex = Math.max(0, columns.findIndex((column) => /标题|工单|名称|主题/.test(column)));
+    const wideWidth = columns.length > 1 ? 244 : 1044;
+    const regularWidth = columns.length > 1 ? Math.floor((1044 - wideWidth) / (columns.length - 1)) : wideWidth;
+    const row = (values, header = false) => frame(header ? 'Table Header' : 'Table Row', { width: 'fill_container', height: header ? 44 : 56, layout: 'horizontal', alignItems: 'center', padding: [0, 16, 0, 16], fill: header ? '$--table-head' : '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, values.map((value, index) => text(`Cell · ${columns[index] || index}`, value, header ? 12 : 13, header ? '$--muted' : '$--text', header ? 600 : index === 0 ? 600 : 400, { width: index === wideIndex ? wideWidth : regularWidth, textGrowth: 'fixed-width' })));
     const samples = (screen.sections.flatMap((section) => section.items).filter(Boolean).slice(0, 3));
     return frame('Data Table', { width: 'fill_container', layout: 'vertical', fill: '$--surface', cornerRadius: 12, clip: true, stroke: { fill: '$--border', thickness: 1, align: 'inside' } }, [
       row(columns, true), ...[0, 1, 2, 3].map((index) => row(columns.map((column, columnIndex) => columnIndex === 0 ? `TK-${String(index + 101).padStart(4, '0')}` : columnIndex === 1 ? (samples[index % Math.max(samples.length, 1)] || `示例${screen.name} ${index + 1}`) : column.includes('状态') ? (index % 2 ? '处理中' : '待处理') : column.includes('时间') || column.includes('日期') ? `2026-08-${18 - index}` : column.includes('负责人') ? ['陈晨', '林晓', '王宁', '待分配'][index] : '—'))),
-      frame('Pagination', { width: 'fill_container', height: 52, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 16] }, [text('Total', '共 48 条记录', 12, '$--muted'), text('Pages', '上一页   1   2   3   下一页', 12, '$--text', 500)]),
+      frame('Pagination', { width: 'fill_container', height: 52, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 16, 0, 16] }, [text('Total', '共 48 条记录', 12, '$--muted'), text('Pages', '上一页   1   2   3   下一页', 12, '$--text', 500)]),
     ]);
   };
   const authScreen = (screen, index) => {
@@ -232,8 +235,8 @@ function compilePenDocument(blueprint) {
     return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: 800, layout: 'horizontal', fill: '$--surface', cornerRadius: 20, clip: true }, [
       frame('Auth Brand Panel', { width: 570, height: 'fill_container', layout: 'vertical', justifyContent: 'space-between', padding: 54, fill: '$--primary' }, [
         text('Brand', blueprint.productName, 22, '#FFFFFF', 700),
-        frame('Auth Message', { width: 'fill_container', layout: 'vertical', gap: 14 }, [text('Eyebrow', 'SECURE WORKSPACE', 12, '$--accent-soft', 700, { letterSpacing: 1.6 }), text('Headline Line 1', '让服务请求清晰有序', 36, '#FFFFFF', 700), text('Headline Line 2', '让协作处理全程可追踪', 36, '#FFFFFF', 700), text('Support Line 1', '统一受理、分派和跟踪内部工单', 16, '#CBD5E1'), text('Support Line 2', '帮助团队更快解决问题。', 16, '#CBD5E1')]),
-        text('Trust', '企业级权限 · 操作审计 · 数据隔离', 12, '#94A3B8'),
+        frame('Auth Message', { width: 'fill_container', layout: 'vertical', gap: 14 }, [text('Eyebrow', 'SECURE WORKSPACE', 12, '#FFFFFF', 700, { letterSpacing: 1.6 }), text('Headline Line 1', '让服务请求清晰有序', 36, '#FFFFFF', 700), text('Headline Line 2', '让协作处理全程可追踪', 36, '#FFFFFF', 700), text('Support Line 1', '统一受理、分派和跟踪内部工单', 16, '#F8FAFC'), text('Support Line 2', '帮助团队更快解决问题。', 16, '#F8FAFC')]),
+        text('Trust', '企业级权限 · 操作审计 · 数据隔离', 12, '#FFFFFF'),
       ]),
       frame('Auth Form Area', { width: 'fill_container', height: 'fill_container', layout: 'vertical', alignItems: 'center', justifyContent: 'center', fill: '$--surface' }, [
         frame('Auth Card', { width: 420, layout: 'vertical', gap: 22 }, [
@@ -252,7 +255,7 @@ function compilePenDocument(blueprint) {
     if (screen.type === 'dashboard') {
       const stats = screen.stats.length ? screen.stats : [{ label: '待处理', value: '24' }, { label: '处理中', value: '12' }, { label: '今日完成', value: '38' }, { label: '按时完成率', value: '92%' }];
       body = frame('Dashboard Body', { width: 'fill_container', layout: 'vertical', gap: 20 }, [
-        frame('Metric Grid', { width: 'fill_container', layout: 'horizontal', gap: 16 }, stats.map((stat, statIndex) => frame(`Metric · ${stat.label}`, { width: 'fill_container', height: 116, layout: 'vertical', gap: 12, padding: 20, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Metric Label', stat.label, 13, '$--muted', 500), text('Metric Value', stat.value, 30, '$--text', 700), text('Metric Trend', statIndex % 2 ? '较上周 +8%' : '需要关注', 11, statIndex % 2 ? '$--success' : '$--warning', 600)]))),
+        frame('Metric Grid', { width: 'fill_container', height: 140, layout: 'horizontal', gap: 16 }, stats.map((stat, statIndex) => frame(`Metric · ${stat.label}`, { width: 'fill_container', height: 140, layout: 'vertical', gap: 8, padding: 18, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Metric Label', stat.label, 13, '$--muted', 500), text('Metric Value', stat.value, 30, '$--text', 700), text('Metric Trend', statIndex % 2 ? '较上周 +8%' : '需要关注', 11, statIndex % 2 ? '$--success' : '$--warning', 600)]))),
         table({ ...screen, columns: screen.columns.length ? screen.columns : ['编号', '最近工单', '状态', '负责人', '更新时间'] }),
       ]);
     } else if (screen.type === 'form') {
@@ -270,7 +273,7 @@ function compilePenDocument(blueprint) {
     } else {
       body = frame('List Body', { width: 'fill_container', layout: 'vertical', gap: 16 }, [
         frame('List Toolbar', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between', alignItems: 'center' }, [
-          frame('Filters', { layout: 'horizontal', gap: 10 }, [frame('Search Input', { width: 280, height: 40, layout: 'horizontal', alignItems: 'center', padding: [0, 14], fill: '$--surface', cornerRadius: 8, stroke: { fill: '$--border', thickness: 1 } }, [text('Search Placeholder', `搜索${screen.name}…`, 13, '$--muted')]), button('全部状态', false)]),
+          frame('Filters', { layout: 'horizontal', gap: 10 }, [frame('Search Input', { width: 280, height: 40, layout: 'horizontal', alignItems: 'center', padding: [0, 14, 0, 14], fill: '$--surface', cornerRadius: 8, stroke: { fill: '$--border', thickness: 1 } }, [text('Search Placeholder', `搜索${screen.name}…`, 13, '$--muted')]), button('全部状态', false)]),
           text('Result Count', '48 条结果', 12, '$--muted'),
         ]), table(screen),
       ]);
@@ -322,6 +325,12 @@ async function generateDesign(projectDir, settings, context = {}, options = {}) 
   fs.mkdirSync(designDir, { recursive: true });
   const penPath = path.join(designDir, 'source.pen');
   const figPath = path.join(designDir, 'source.fig');
+  if (fs.existsSync(figPath) && fs.statSync(figPath).size > 0) {
+    const revisionDir = path.join(designDir, 'revisions');
+    fs.mkdirSync(revisionDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.copyFileSync(figPath, path.join(revisionDir, `${stamp}-before-regenerate.fig`));
+  }
   fs.writeFileSync(penPath, JSON.stringify(compilePenDocument(blueprint), null, 2));
   await runCLI(runtime, ['convert', penPath, '--format', 'fig', '--output', figPath], context, { ...options, cwd: designDir, projectDir, captureOutput: true });
   if (!fs.existsSync(figPath) || fs.statSync(figPath).size === 0) throw new Error('OpenPencil 未生成有效 source.fig');

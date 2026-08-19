@@ -93,6 +93,23 @@ test('生产页面编译为真实认证控件、应用导航、指标和数据�
   const pen = compilePenDocument(blueprint);
   pen.children.forEach(visit);
   assert.ok(textNodes.every((node) => node.width > 0 && node.height >= node.fontSize));
+  const find = (name) => {
+    let found;
+    const search = (node) => { if (!found && node.name === name) found = node; (node.children || []).forEach(search); };
+    pen.children.forEach(search);
+    return found;
+  };
+  const findPrefix = (prefix) => {
+    let found;
+    const search = (node) => { if (!found && node.name.startsWith(prefix)) found = node; (node.children || []).forEach(search); };
+    pen.children.forEach(search);
+    return found;
+  };
+  assert.deepEqual(find('Application Sidebar').padding, [26, 18, 26, 18]);
+  assert.deepEqual(find('Nav · 总览').padding, [0, 12, 0, 12]);
+  assert.equal(find('Metric Grid').height, 140);
+  assert.equal(findPrefix('Metric ·').height, 140);
+  assert.deepEqual(find('Pagination').padding, [0, 16, 0, 16]);
 });
 
 test('OpenPencil analyze 汇总质量门禁并导出预览', async () => {
