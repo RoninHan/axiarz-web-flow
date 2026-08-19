@@ -176,10 +176,13 @@ async function testReactBuild() {
     const probe3 = await win.webContents.executeJavaScript(`(() => ({
       artifactHead: (document.querySelector('.artifact .head')||{}).textContent || '',
       hasTabs: !!document.querySelector('.tabs'),
+      actionsInHead: !!document.querySelector('.artifact .head > .actions'),
+      actionLabels: Array.from(document.querySelectorAll('.artifact .head > .actions button')).map((node) => node.textContent),
       stage2Review: (window.__pipeline.getState().stages.find(s=>s.id===2)||{}).status,
     }))()`);
     check('React mock 流轉到規格確認', probe3.artifactHead.includes('規格') && probe3.hasTabs, probe3.artifactHead);
     check('React 階段 2 狀態 review', probe3.stage2Review === 'review', probe3.stage2Review);
+    check('階段操作按鈕統一位於右上角', probe3.actionsInHead && probe3.actionLabels.includes('確認'), probe3.actionLabels.join(','));
   } catch (e) {
     check('React 建置載入', false, e.message);
   }

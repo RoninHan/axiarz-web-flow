@@ -24,9 +24,11 @@ export default function ArtifactPanel() {
   return (
     <section id="artifact" className="artifact">
       <div className="card">
-        <div className="head">{s?.name}</div>
+        <div className="head">
+          <span className="stage-heading">{s?.name}</span>
+          <StageActions />
+        </div>
         {render()}
-        <StageActions />
       </div>
     </section>
   );
