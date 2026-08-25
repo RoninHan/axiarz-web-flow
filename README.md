@@ -32,20 +32,14 @@
     ├── preload.js        # contextBridge → window.taskflow
     ├── packages/
     │   ├── domain/       # Workflow 純狀態機、命令與合法轉移
-    │   └── application/  # Workflow 持久化、事件日誌與 Job 生命周期
+    │   ├── application/  # Workflow 持久化、事件日誌與 Job 生命周期
+    │   └── agent-sdk/    # 專屬 Agent Harness SDK（狀態、工具、策略、Worker）
+    ├── modules/          # planning/design/codegen/testing/review/workspace 等領域模組
+    ├── infrastructure/   # 進程、沙箱、文件、設定、診斷與 IPC 基礎設施
+    ├── src/              # React Renderer
     ├── webview-preload.js# UI 確認閘門:捕捉 webview 元素點擊
     ├── test/             # 單元測試(node --test,零依賴;npm test)
-    ├── spike-*.cjs       # pi 集成自檢腳本(dev 用,見 SPIKE-pi-p0.md)
-    └── services/
-        ├── settings.js   # LLM 設定(系統用戶目錄)
-        ├── project.js    # 專案/.taskflow/docs/狀態續跑/文件樹
-        ├── llm.js        # 供應商調用(OpenAI/DeepSeek/GLM/Kimi/Anthropic,零 SDK)
-        ├── generate.js   # spec→全棧代碼生成(Express+SQLite+純前端)+契約檢查+自動重生成
-        ├── engine.js     # 引擎抽象層:自建 prompt / pi 子進程(settings.engine 切換)
-        ├── pi-rpc.js     # pi --mode rpc 子進程 client(JSONL)+ 隔離 agentDir
-        ├── runner.js     # 受控 cwd/env/timeout 的可取消子進程 Runner
-        ├── complexity.js # 複雜度分級(輕量模式):spec→S/M/L + 閘門計畫
-        └── tests.js      # 執行 node --test,解析 pass/fail
+    └── spike-*.cjs       # pi 集成自檢腳本(dev 用,見 SPIKE-pi-p0.md)
 ```
 
 ## 運行
@@ -54,7 +48,7 @@
 cd app
 npm install          # 首次
 npm start            # 先建置 React 渲染器，再啟動桌面應用
-npm test             # 單元測試(82 例)
+npm test             # 240+ 項自動測試
 npm run verify       # typecheck + 單元測試 + React 生產建置
 npm run smoke        # 真機冒煙驗證(26 例,無需 API key)
 npm run smoke:llm    # 真 LLM 鏈路冒煙(需 DEEPSEEK_API_KEY,示例→規格→代碼→契約)
@@ -81,17 +75,18 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 5. 「預覽」→ 本機自動 `npm install` + 啟動,跳出預覽視窗
 6. 每階段確認後,`docs/` 自動生成對應 md 文檔(可交付客戶)
 
-## 引擎切換(自動路由 / 自建 prompt / pi)
+## 引擎切換（TaskFlow Agent / 結構化生成 / Pi 兼容）
 
-- `Cmd+,` →「引擎」下拉:預設「自動路由」——代碼生成用自建 prompt(便宜快);測試/審查/修復在偵測到本機 `pi` 時自動走 pi(真 agent 循環),否則退回 prompt。也可手動選「自建 prompt(全部)」或「pi 子進程(全部)」。
-- **pi 運行時**:打包前 `npm run vendor:pi` 會固定準備 `pi 0.84.2 + Node 22.19.0`；運行時按 `TASKFLOW_PI_BIN` → 內建 runtime → 系統 PATH 的順序發現。
+- `Cmd+,` →「引擎」下拉：預設「TaskFlow Agent 自動路由」。AI Coding、AI Test、AI Review 和回修均由專屬 Agent Harness 執行；通用技術棧由工作區識別、模型 Session 和受控工具循環完成，不依賴 Pi。
+- 「結構化生成」保留為確定性生成兼容模式；「Pi 兼容模式」只有在使用者明確選擇時才啟動 Pi，不會因 Pi 缺失阻斷預設流程。
+- **Pi 兼容運行時**：打包前 `npm run vendor:pi` 會固定準備 `pi 0.84.2 + Node 22.19.0`；運行時按 `TASKFLOW_PI_BIN` → 內建 runtime → 系統 PATH 的順序發現。
 
-## MVP 能力收斂
+## 技術棧策略
 
-- 當前 UI 僅開放 Node.js + Express + SQLite + 本機運行，以先穩定一條可交付鏈路。
-- S/M/L 複雜度算法仍保留在服務層；Workflow Engine 已接管階段推進，自動推進入口仍暫時隱藏。
-- UI 階段展示真實生成頁面；元素級微調暫時下線，修改要求由對話保存並在重跑 AI Coding 時套用。
-- Python/FastAPI 生成器代碼暫時保留，但不在 MVP UI 中開放。
+- Express + SQLite 具備完整確定性生成與測試適配器。
+- Next.js、NestJS、Django、Spring Boot、Laravel 以及工作區已識別的 Node.js、Python、Java、Go、Rust 等工程由通用 Agent 模式接管；已有工程優先延續實際技術棧，新工程可使用預設或自定義技術棧描述。
+- 通用 Agent 會規劃可恢復的多任務執行，所有文件與命令操作經過 Harness schema、策略與安全審計；失敗、取消或 Worker 異常均回滾未提交任務。
+- Coding 完成前會執行框架無關契約與語法掃描，以及實際的 Node typecheck/build/test、Maven/Gradle、Python、Go、Rust 或 Composer 質量命令；任何失敗都會阻止進入 AI Test。
 
 ## 現狀
 
@@ -122,7 +117,10 @@ npm run dist         # 自動 verify 後產出 dist/ 下 dmg / NSIS exe / AppIma
 - Phase 25 階段操作布局已完成:重跑、停止、退回、確認統一放置於階段卡片標題欄右上角，窄窗口下自動換行並保持右對齊。
 - Phase 26 原型幾何修復已完成:修正 OpenPencil 四邊 padding、側欄導航、指標卡溢出、動態表格列寬和分頁內距，並在重新生成設計前自動保存 revision；實際工單設計對比度錯誤為 0。
 - Phase 27 導航佔位清理已完成:移除側欄導航中的圓點假圖標，僅用背景與字重呈現激活狀態；正式圖標資源接入前不再生成無語義佔位圖形。
-- pi 引擎已集成(RPC 子進程):codegen / 測試 / 審查 / 修復閉環；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突(見 SPIKE-pi-p0.md)。
+- Phase 28 專屬 Agent Harness 已完成：`@taskflow/agent-sdk` 統一狀態機、事件、工具、策略、預算、取消、持久化與 Session Adapter；Coding/Test/Review/回修控制循環在可信 Worker 中執行，主進程提供受控工具，Pi 降級為顯式兼容會話。
+- Phase 29 通用 Coding 質量門禁已完成：移除“寫過文件即通過”的占位邏輯，新增多技術棧契約、語法、類型、構建與既有測試驗證；命令輸出完整收集並脫敏，宿主密鑰不傳入生成工程。
+- Phase 30 Coding 自修復閉環已完成：最終契約、語法、構建或回歸門禁失敗時，專屬 Agent 最多執行兩輪受控修復與完整復驗；每輪都有宿主快照、審計、失敗回滾和事件記錄，中斷恢復會重建已完成任務的文件清單。
+- Pi 兼容引擎已集成（RPC 子進程）；內建獨立 Node 22.19 避免 Electron 33 的 Node 20 運行時衝突（見 SPIKE-pi-p0.md）。
 - 角色測試可在專案 `.taskflow/test-data.json` 配置預置帳號：`{"auth":{"actors":[{"role":"admin","email":"...","password":"...","register":false}]}}`；Token 不會寫入報告。
 - 契約重試次數可在 `.taskflow/test-data.json` 配置：`{"contract":{"retries":2}}`，範圍 0–3，默認 1 次。
 - 測試沙箱可在 `.taskflow/test-data.json` 配置：`{"execution":{"mode":"strict","image":"node:22-alpine","memory":"512m","cpus":1,"pids":128}}`；`mode` 支持 `off/prefer/strict`，默認 `prefer`。

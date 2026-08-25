@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isFatalPreviewLog } = require('../services/preview-util');
+const { isFatalPreviewLog } = require('../infrastructure/preview-util');
 
 test('预览不会把普通 error 文本误判为启动失败', () => {
   assert.equal(isFatalPreviewLog('compiled with 0 errors'), false);

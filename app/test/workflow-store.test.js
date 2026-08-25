@@ -22,7 +22,7 @@ test('Workflow Store 從舊 state.json 遷移並原子落盤', () => {
 
 test('Workflow Store 持久化命令並追加事件', () => {
   const dir = projectDir();
-  let result = dispatchWorkflow(dir, { type: 'CONFIRM_STAGE', stageId: 1 }, { now: 't1', id: 'e1', jobId: 'j1' });
+  let result = dispatchWorkflow(dir, { type: 'CONFIRM_STAGE', stageId: 1, checksPassed: true }, { now: 't1', id: 'e1', jobId: 'j1' });
   assert.equal(result.state.stages[1], 'done');
   result = dispatchWorkflow(dir, { type: 'BEGIN_STAGE', stageId: 2 }, { now: 't2', id: 'e2', jobId: 'j2' });
   assert.equal(result.state.stages[2], 'running');

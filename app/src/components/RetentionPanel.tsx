@@ -1,0 +1,17 @@
+import { useEffect, useState } from 'react';
+import { getTaskflow, RetentionPolicy, RetentionPreview, tfCall } from '../bridge';
+import { usePipeline } from '../store';
+
+const choices = [['llm', 'LLM 输出'], ['tests', '测试证据'], ['bundles', '交付包'], ['checkpoints', '代码检查点']] as const;
+type Trash = { runId: string; createdAt: string; totalBytes: number; items: unknown[] };
+export default function RetentionPanel() {
+  const dir = usePipeline((state) => state.currentProject); const showToast = usePipeline((state) => state.showToast);
+  const [policy, setPolicy] = useState<RetentionPolicy>({ days: 30, categories: ['llm', 'tests'] }); const [preview, setPreview] = useState<RetentionPreview | null>(null); const [trash, setTrash] = useState<Trash[]>([]);
+  const loadTrash = async () => { const tf = getTaskflow(); if (tf && dir) setTrash(await tfCall(() => tf.listRetentionTrash(dir))); };
+  useEffect(() => { if (dir) void loadTrash(); }, [dir]);
+  const toggle = (id: RetentionPolicy['categories'][number]) => { setPreview(null); setPolicy((old) => ({ ...old, categories: old.categories.includes(id) ? old.categories.filter((item) => item !== id) : [...old.categories, id] })); };
+  const inspect = async () => { const tf = getTaskflow(); if (tf && dir) setPreview(await tfCall(() => tf.previewRetention(dir, policy))); };
+  const apply = async () => { const tf = getTaskflow(); if (!tf || !dir || !preview) return; const result = await tfCall(() => tf.applyRetention(dir, policy, preview.token)); showToast(result.moved ? `${result.moved} 项历史产物已移入工作区回收站` : '没有符合策略的历史产物'); setPreview(null); await loadTrash(); };
+  const restore = async (runId: string) => { const tf = getTaskflow(); if (!tf || !dir) return; const result = await tfCall(() => tf.restoreRetention(dir, runId)); showToast(`已恢复 ${result.restored} 项历史产物`); await loadTrash(); };
+  return <section className="retention-panel"><div className="retention-head"><div><small>可恢复清理</small><h3>数据保留策略</h3><p>只处理历史运行产物；当前报告、规格、源码、数据库和设置永远不在清理范围。</p></div><label>保留<select value={policy.days} onChange={(e) => { setPreview(null); setPolicy({ ...policy, days: Number(e.target.value) }); }}><option value={7}>7 天</option><option value={30}>30 天</option><option value={90}>90 天</option><option value={180}>180 天</option></select></label></div><div className="retention-categories">{choices.map(([id, label]) => <label key={id}><input type="checkbox" checked={policy.categories.includes(id)} onChange={() => toggle(id)} />{label}</label>)}<button className="btn" disabled={!policy.categories.length} onClick={() => void inspect()}>预览清理范围</button></div>{preview && <div className="retention-preview"><div><b>{preview.items.length} 项 · {(preview.totalBytes / 1024 / 1024).toFixed(2)} MB</b><span>操作可从工作区回收站恢复</span><button className="btn primary" disabled={!preview.items.length} onClick={() => void apply()}>移入回收站</button></div><ul>{preview.items.slice(0, 30).map((item) => <li key={item.path}><span>{item.label}</span><code>{item.path}</code><small>{new Date(item.mtimeMs).toLocaleDateString()}</small></li>)}</ul></div>}<div className="trash-history"><h4>最近清理记录</h4>{trash.slice(0, 8).map((item) => <div key={item.runId}><span><b>{item.items.length} 项</b><small>{new Date(item.createdAt).toLocaleString()} · {(item.totalBytes / 1024 / 1024).toFixed(2)} MB</small></span><button className="btn small" onClick={() => void restore(item.runId)}>恢复</button></div>)}{!trash.length && <small>暂无可恢复的清理记录</small>}</div></section>;
+}

@@ -26,7 +26,7 @@ function check(name, ok, extra) {
 
 /* ---------- ① Electron 服務層 ---------- */
 function testSettings() {
-  const settings = require('./services/settings');
+  const settings = require('./infrastructure/settings');
   const canEnc = safeStorage.isEncryptionAvailable();
   settings.writeSettings({ provider: 'deepseek', apiKey: 'sk-smoke-12345' });
   const s = settings.readSettings();
@@ -40,7 +40,7 @@ function testSettings() {
 }
 
 function testProject() {
-  const project = require('./services/project');
+  const project = require('./modules/workspace/project');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-smoke-proj-'));
   project.openProject(dir);
   check('openProject 初始化 .taskflow', fs.existsSync(path.join(dir, '.taskflow', 'state.json')));
@@ -54,7 +54,7 @@ function testProject() {
 }
 
 function testComplexity() {
-  const { assessComplexity } = require('./services/complexity');
+  const { assessComplexity } = require('./modules/planning/complexity');
   const memo = { features: [{ id: 'F-01' }], dataModels: [{ table: 'notes', fields: [{ name: 'id', fk: '' }] }], apiContracts: [{ method: 'GET', path: '/api/notes', auth: 'none' }], techStack: { selected: 'fullstack-js', extraRequirement: '' }, deployment: { target: 'local' } };
   check('複雜度 單表備忘錄→S', assessComplexity(memo).tier === 'S');
   const auth = JSON.parse(JSON.stringify(memo));
@@ -65,7 +65,7 @@ function testComplexity() {
 function testPiRuntime() {
   try {
     const { spawnSync } = require('child_process');
-    const { resolvePiRuntime } = require('./services/pi-runtime');
+    const { resolvePiRuntime } = require('./modules/ai/pi-runtime');
     const runtime = resolvePiRuntime({ resourcesPath: process.resourcesPath });
     const result = spawnSync(runtime.bin, [...runtime.prefixArgs, '--version'], { encoding: 'utf8', timeout: 10000 });
     check('pi 內置運行時可啟動', result.status === 0 && /0\.84\.2/.test(result.stdout), `${runtime.source} · ${String(result.stdout || '').trim()}`);
@@ -82,8 +82,8 @@ async function testHttpContract() {
     { method: 'POST', path: '/api/projects', auth: 'member', request: { name: 'string' }, response: { 201: { id: 'string' }, 401: { error: 'string' } } },
   ] };
   try {
-    const { runHttpContract } = require('./services/http-contract');
-    const { contractJUnit, contractSarif } = require('./services/report-format');
+    const { runHttpContract } = require('./modules/testing/http-contract');
+    const { contractJUnit, contractSarif } = require('./modules/testing/report-format');
     const report = await runHttpContract(dir, spec, { lang: 'node' });
     check('真 HTTP 認證與依賴契約探測', report.pass === 6 && report.fail === 0 && report.auth.tokenCaptured && report.resources.projectId === 'project-42', `${report.pass}/${report.pass + report.fail}`);
     const junit = contractJUnit(report);
@@ -102,7 +102,7 @@ async function testTenantIsolation() {
     { method: 'PATCH', path: '/api/projects/:projectId', auth: 'member', request: { name: 'string' }, response: { 200: { id: 'string' }, 401: { error: 'string' }, 404: { error: 'string' } } },
   ] };
   try {
-    const { runHttpContract } = require('./services/http-contract');
+    const { runHttpContract } = require('./modules/testing/http-contract');
     const report = await runHttpContract(dir, spec, { lang: 'node' }, { actors: [
       { role: 'member', tenantId: 'tenant-a', token: 'tenant-a-token', register: false },
       { role: 'member', tenantId: 'tenant-b', token: 'tenant-b-token', register: false },
@@ -170,9 +170,11 @@ async function testReactBuild() {
     }))()`);
     check('React pipeline 渲染 6 階段', probe2.stages === 6);
     check('React 產物面板渲染', probe2.artifactHead.includes('需求'), probe2.artifactHead);
-    // mock 流轉:重新分析 → 規格確認(mockTransition)
-    await win.webContents.executeJavaScript(`window.__pipeline.getState().reanalyze(); true;`);
-    await new Promise((r) => setTimeout(r, 500));
+    // 演示模式直接触发本地转换；真实桌面模式必须先通过需求资产门禁。
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().mockTransition(2); true;`);
+    await new Promise((r) => setTimeout(r, 400));
+    await win.webContents.executeJavaScript(`window.__pipeline.getState().selectStage(2); true;`);
+    await new Promise((r) => setTimeout(r, 100));
     const probe3 = await win.webContents.executeJavaScript(`(() => ({
       artifactHead: (document.querySelector('.artifact .head')||{}).textContent || '',
       hasTabs: !!document.querySelector('.tabs'),
@@ -183,6 +185,14 @@ async function testReactBuild() {
     check('React mock 流轉到規格確認', probe3.artifactHead.includes('規格') && probe3.hasTabs, probe3.artifactHead);
     check('React 階段 2 狀態 review', probe3.stage2Review === 'review', probe3.stage2Review);
     check('階段操作按鈕統一位於右上角', probe3.actionsInHead && probe3.actionLabels.includes('確認'), probe3.actionLabels.join(','));
+    await win.webContents.executeJavaScript(`(() => { const button = [...document.querySelectorAll('.app-header button')].find((node) => node.textContent.includes('控制台')); if (button) button.click(); return !!button; })()`);
+    await new Promise((r) => setTimeout(r, 100));
+    const insightSize = await win.webContents.executeJavaScript(`(() => { const modal = document.querySelector('.insight-center'); const tabs = [...document.querySelectorAll('.insight-tabs button')]; if (!modal) return null; const rect = modal.getBoundingClientRect(); return { width: rect.width, tabMaxHeight: Math.max(0, ...tabs.map((tab) => tab.getBoundingClientRect().height)) }; })()`);
+    check('大型控制台使用工作区宽度且标签不竖排', insightSize && insightSize.width >= 900 && insightSize.tabMaxHeight < 60, JSON.stringify(insightSize));
+    await win.webContents.executeJavaScript(`(() => { const state=window.__pipeline.getState(); state.chatAI('长输出：' + 'x'.repeat(700)); state.setRepairActivity({running:true,startedAt:Date.now(),endedAt:null,current:3,total:10,completed:2,failed:0,file:'server.js',category:'auth'}); return true; })()`);
+    await new Promise((r) => setTimeout(r, 50));
+    const chatUi = await win.webContents.executeJavaScript(`(() => ({ hasRepairCard: !!document.querySelector('.chat-status-stack > .repair-activity'), statusOutsideLog: !document.querySelector('.msgs .repair-activity'), hasCollapsedOutput: !!document.querySelector('.msg-toggle') }))()`);
+    check('Agent 对话使用独立进度卡并折叠长输出', chatUi.hasRepairCard && chatUi.statusOutsideLog && chatUi.hasCollapsedOutput, JSON.stringify(chatUi));
   } catch (e) {
     check('React 建置載入', false, e.message);
   }
@@ -191,9 +201,9 @@ async function testReactBuild() {
 
 /* ---------- ③ IPC 橋接端到端(preload → IPC → 服務) ---------- */
 function registerSmokeHandlers() {
-  const { assessComplexity } = require('./services/complexity');
-  const { getUsage, resetUsage } = require('./services/llm');
-  const openpencil = require('./services/openpencil');
+  const { assessComplexity } = require('./modules/planning/complexity');
+  const { getUsage, resetUsage } = require('./modules/ai/llm');
+  const openpencil = require('./modules/design/openpencil');
   ipcMain.handle('complexity:assess', (_e, { spec }) => assessComplexity(spec));
   ipcMain.handle('usage:get', () => getUsage());
   ipcMain.handle('usage:reset', () => resetUsage());
@@ -203,7 +213,10 @@ function registerSmokeHandlers() {
   ipcMain.handle('settings:set', () => {});
   ipcMain.handle('webview-preload', () => path.join(__dirname, 'webview-preload.js'));
   ipcMain.handle('project:list', () => []);
+  ipcMain.handle('stack:list', () => require('./modules/planning/stacks').listStacks());
   ipcMain.handle('spec:read', () => null);
+  ipcMain.handle('requirement:read', () => null);
+  ipcMain.handle('json:read', () => null);
   ipcMain.handle('state:read', () => null);
   ipcMain.handle('change:read', () => []);
   ipcMain.handle('workflow:get', (_e, { dir }) => dir === '/tmp/tf-real-design'

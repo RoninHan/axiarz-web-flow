@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { runWithRetries, saveHistory } = require('../services/contract-run');
+const { runWithRetries, saveHistory } = require('../modules/testing/contract-run');
 
 const result = (ok) => ({ scenario: 'authorized', actor: 'member', tenantId: null, method: 'GET', path: '/api/items', durationMs: 5, ok, issues: ok ? [] : ['timeout'] });
 

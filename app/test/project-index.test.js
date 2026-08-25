@@ -1,0 +1,4 @@
+const test = require('node:test'); const assert = require('node:assert/strict'); const fs = require('fs'); const os = require('os'); const path = require('path');
+// project.js imports Electron app only for recent history; tree itself remains independently testable under Node.
+const project = require('../modules/workspace/project');
+test('项目索引跳过依赖、内部状态与符号链接并复用缓存', () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-index-')); fs.mkdirSync(path.join(dir, 'src')); fs.mkdirSync(path.join(dir, 'node_modules')); fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'a'); fs.writeFileSync(path.join(dir, 'node_modules', 'x.js'), 'x'); try { fs.symlinkSync('/tmp', path.join(dir, 'src', 'outside')); } catch {} const first = project.treeInfo(dir); const second = project.treeInfo(dir); assert.equal(first.files, 1); assert.equal(first.cached, false); assert.equal(second.cached, true); assert.deepEqual(project.tree(dir), ['src/a.js']); });

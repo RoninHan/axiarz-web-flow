@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JobManager, JobCancelledError } = require('../packages/application/job-manager');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 test('JobManager 建立、完成並輸出可序列化快照', () => {
   const jobs = new JobManager();
@@ -31,4 +34,25 @@ test('JobManager 清理已结束历史且不删除运行中工作', () => {
   }
   assert.ok(jobs.jobs.size <= 10);
   assert.equal(jobs.get('running').status, 'running');
+});
+
+test('持久化队列限制并发并在释放槽位后启动等待工作', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taskflow-jobs-'));
+  const file = path.join(root, 'jobs.json');
+  const jobs = new JobManager({ concurrency: 1, file });
+  const first = await jobs.acquire('first', { stageId: 4 });
+  let promoted = false;
+  const secondPromise = jobs.acquire('second', { stageId: 5 }).then((ctx) => { promoted = true; return ctx; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(jobs.get('second').status, 'queued');
+  assert.equal(promoted, false);
+  jobs.finish('first');
+  const second = await secondPromise;
+  assert.equal(second.id, 'second');
+  assert.equal(jobs.get('second').status, 'running');
+  const restored = new JobManager();
+  restored.configure(file, 1);
+  assert.equal(restored.get('second').status, 'interrupted');
+  first.throwIfCancelled();
+  fs.rmSync(root, { recursive: true, force: true });
 });

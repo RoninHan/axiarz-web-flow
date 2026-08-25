@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { containerCommand, normalizePolicy } = require('../services/sandbox');
+const { containerCommand, normalizePolicy } = require('../infrastructure/sandbox');
 
 test('容器沙箱施加无网络、只读根目录与资源限制', () => {
   const command = containerCommand('/usr/local/bin/node', ['--test'], '/tmp/project', { mode: 'strict', runtime: 'docker', image: 'node:test' });

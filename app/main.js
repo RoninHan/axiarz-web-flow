@@ -1,25 +1,49 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const http = require('http');
 const { spawn } = require('child_process');
-const project = require('./services/project');
-const { generateSpec, setProgressHandler, getUsage, resetUsage } = require('./services/llm');
-const engine = require('./services/engine');
-const { assessComplexity } = require('./services/complexity');
-const { resolveStack } = require('./services/stacks');
-const openpencil = require('./services/openpencil');
-const { staticCheck } = require('./services/static-check');
-const { runTests } = require('./services/tests');
-const { runHttpContract } = require('./services/http-contract');
-const { contractJUnit, contractSarif } = require('./services/report-format');
-const { runWithRetries, saveHistory } = require('./services/contract-run');
-const { containerCommand } = require('./services/sandbox');
-const { isFatalPreviewLog } = require('./services/preview-util');
-const { readSettings, writeSettings } = require('./services/settings');
+const project = require('./modules/workspace/project');
+const projectProfile = require('./modules/workspace/project-profile');
+const { callLLM, generateSpec, clarifyRequirement, setProgressHandler, getUsage, resetUsage } = require('./modules/ai/llm');
+const engine = require('./modules/codegen/engine');
+const agentSecurity = require('./modules/codegen/agent-security');
+const { assessComplexity } = require('./modules/planning/complexity');
+const stackRegistry = require('./modules/planning/stacks');
+const { resolveStack } = stackRegistry;
+const openpencil = require('./modules/design/openpencil');
+const { staticCheck } = require('./modules/testing/static-check');
+const { runTests, prepareTestEnvironment } = require('./modules/testing/tests');
+const { detectTestAdapter } = require('./modules/testing/test-adapter');
+const { runBrowserSmoke } = require('./modules/testing/browser-runner');
+const { BrowserAgentManager } = require('./modules/testing/browser-agent');
+const { generateE2EPlan, runE2E } = require('./modules/testing/e2e');
+const { runHttpContract } = require('./modules/testing/http-contract');
+const { contractJUnit, contractSarif, testJUnit, testSarif } = require('./modules/testing/report-format');
+const { runWithRetries, saveHistory } = require('./modules/testing/contract-run');
+const { containerCommand } = require('./infrastructure/sandbox');
+const { isFatalPreviewLog } = require('./infrastructure/preview-util');
+const reviewService = require('./modules/review/review');
+const { planRepairBatches, remainingFindings, sameRootCause, assessBatchConvergence, buildRepairAudit } = require('./modules/review/review-repair');
+const specQuality = require('./modules/planning/spec-quality');
+const diagnostics = require('./infrastructure/diagnostics');
+const insights = require('./modules/workspace/insights');
+const gitCenter = require('./modules/workspace/git-center');
+const delivery = require('./modules/delivery/delivery');
+const workspaceBackup = require('./modules/workspace/workspace-backup');
+const templateLibrary = require('./modules/workspace/template-library');
+const auditBundle = require('./modules/delivery/audit-bundle');
+const extensions = require('./modules/extensions/extensions');
+const health = require('./infrastructure/health');
+const retention = require('./modules/workspace/retention');
+const { resolvePiRuntime } = require('./modules/ai/pi-runtime');
+const { canEncrypt } = require('./infrastructure/settings');
+const { validatePayload } = require('./infrastructure/ipc-security');
+const { readSettings, writeSettings } = require('./infrastructure/settings');
 const workflowStore = require('./packages/application/workflow-store');
 const { JobManager } = require('./packages/application/job-manager');
+const agentSdkPackage = require('./packages/agent-sdk/package.json');
 
 let win;
 let previewProc = null;
@@ -27,9 +51,23 @@ let previewWin = null;
 let previewContainer = null;
 let uiServer = null;
 const jobs = new JobManager();
+const browserAgents = new BrowserAgentManager();
+const restorePreviews = new Map();
 
-function jobContext(jobId, dir, stageId) {
-  return jobId ? { ...jobs.ensure(jobId, { dir, stageId }), dir, stageId } : { dir, stageId };
+// 所有 invoke 只接受本应用 file:// 渲染器；限制单次 IPC 数据规模并拒绝 NUL 字符。
+const rawIpcHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => rawIpcHandle(channel, async (event, ...args) => {
+  const frameUrl = event.senderFrame && event.senderFrame.url || '';
+  if (!frameUrl.startsWith('file://')) return { error: '拒绝非受信渲染器 IPC', code: 'IPC_UNTRUSTED_SENDER' };
+  let serialized = '';
+  try { serialized = JSON.stringify(args); } catch { return { error: 'IPC 参数不可序列化', code: 'IPC_INVALID_PAYLOAD' }; }
+  if (serialized.length > 10 * 1024 * 1024 || serialized.includes('\\u0000')) return { error: 'IPC 参数超出安全限制', code: 'IPC_INVALID_PAYLOAD' };
+  if (!validatePayload(channel, args)) return { error: `IPC 参数格式无效：${channel}`, code: 'IPC_SCHEMA_INVALID' };
+  return listener(event, ...args);
+});
+
+async function jobContext(jobId, dir, stageId) {
+  return jobId ? { ...await jobs.acquire(jobId, { dir, stageId }), dir, stageId } : { dir, stageId };
 }
 
 function createWindow(){
@@ -40,12 +78,15 @@ function createWindow(){
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webviewTag: true,   // 階段 3 UI 真渲染用
+      sandbox: true,
+      webviewTag: false,
     },
   });
   // React 渲染器(構建產物在 build/,由 npm run build:web 產生)
   win.loadFile(path.join(__dirname, 'build', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('file://')) event.preventDefault(); });
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
   // 冒煙測試:TF_SMOKE=1 時載入成功即退出
   if (process.env.TF_SMOKE) {
     win.webContents.once('did-finish-load', () => { console.log('SMOKE_LOAD_OK'); app.exit(0); });
@@ -54,15 +95,32 @@ function createWindow(){
 }
 
 app.whenReady().then(() => {
+  diagnostics.init(app.getPath('userData'));
+  jobs.configure(path.join(app.getPath('userData'), 'job-queue.json'), 2);
+  stackRegistry.configure(path.join(app.getPath('userData'), 'stack-adapters.json'));
+  extensions.configure(path.join(app.getPath('userData'), 'extensions.json'));
+  diagnostics.record('app.ready');
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.on('will-download', (event) => event.preventDefault());
   buildMenu();
   createWindow();
+  win.webContents.on('render-process-gone', (_event, details) => diagnostics.record('renderer.gone', details));
+  win.webContents.on('unresponsive', () => diagnostics.record('renderer.unresponsive'));
   engine.setEventHandler((ev) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev); });
   setProgressHandler((ev) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+process.on('uncaughtException', (error) => {
+  diagnostics.record('process.uncaughtException', { message: error.message, stack: error.stack });
+  // 主进程发生未捕获异常后不可安全继续；记录诊断后退出，下一次启动会提示恢复中断任务。
+  setTimeout(() => app.exit(1), 50);
+});
+process.on('unhandledRejection', (reason) => diagnostics.record('process.unhandledRejection', { message: reason instanceof Error ? reason.message : String(reason), stack: reason instanceof Error ? reason.stack : null }));
+app.on('child-process-gone', (_event, details) => diagnostics.record('child.gone', details));
 jobs.on('changed', (job) => { if (win && !win.isDestroyed()) win.webContents.send('job:event', job); });
 
-// 窗口菜單:Setting 開啟設定 modal
+// 原生菜单承载低频全局工具，主窗口顶部只保留工作区与预览。
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
@@ -83,6 +141,16 @@ function buildMenu() {
             { role: 'quit', label: '退出' },
           ],
         }]),
+    {
+      label: '工具',
+      submenu: [
+        { label: 'Prompt 资产…', accelerator: 'CmdOrCtrl+Shift+P', click: () => openTool('prompts') },
+        { label: '工作区控制台…', accelerator: 'CmdOrCtrl+K', click: () => openTool('insights') },
+        { type: 'separator' },
+        { label: '工作区模板…', click: () => openTool('templates') },
+        { label: '技术栈适配器…', click: () => openTool('adapters') },
+      ],
+    },
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
@@ -92,8 +160,11 @@ function buildMenu() {
 function openSettingsModal() {
   if (win && !win.isDestroyed()) win.webContents.send('open-settings');
 }
+function openTool(tool) {
+  if (win && !win.isDestroyed()) win.webContents.send('open-tool', tool);
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('will-quit', stopPreview);
+app.on('will-quit', () => { stopPreview(); browserAgents.stopAll().catch(() => {}); });
 
 /* ---------- 本機預覽 ---------- */
 
@@ -232,14 +303,23 @@ app.on('before-quit', stopPreview);
 
 /* ---------- IPC ---------- */
 
-// 階段 0:原生資料夾選擇器
+// 階段 0:選擇或恢復工作區
 ipcMain.handle('project:open', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+  const r = await dialog.showOpenDialog(win, { title: '開啟 TaskFlow 工作區', buttonLabel: '開啟工作區', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return null;
   return project.openProject(r.filePaths[0]);
 });
+ipcMain.handle('project:open-path', (_e, dir) => {
+  try {
+    if (!dir || !require('fs').existsSync(dir)) return { error: '工作區路徑不存在', code: 'WORKSPACE_NOT_FOUND' };
+    return project.openProject(dir);
+  } catch (e) { return { error: e.message, code: e.code || 'WORKSPACE_OPEN_FAILED' }; }
+});
 ipcMain.handle('project:list', () => project.listProjects());
+ipcMain.handle('project:recent-update', (_e, payload) => project.updateRecent(payload.dir, payload.action));
 ipcMain.handle('project:tree', (_e, dir) => project.tree(dir));
+ipcMain.handle('project:index-info', (_e, dir) => project.treeInfo(dir));
+ipcMain.handle('project:profile', (_e, dir) => projectProfile.detectProject(dir));
 ipcMain.handle('project:read', (_e, { dir, rel }) => project.readFile(dir, rel));
 ipcMain.handle('state:save', (_e, { dir, state }) => project.saveState(dir, state));
 ipcMain.handle('state:read', (_e, dir) => project.readState(dir));
@@ -263,6 +343,7 @@ ipcMain.handle('workflow:command', (_e, { dir, command }) => {
   catch (e) { return { error: e.message, code: e.code || 'WORKFLOW_COMMAND_FAILED' }; }
 });
 ipcMain.handle('job:get', (_e, jobId) => jobs.get(jobId));
+ipcMain.handle('job:list', () => jobs.list());
 ipcMain.handle('job:cancel', (_e, { dir, jobId, stageId }) => {
   try {
     const cancelled = jobs.cancel(jobId);
@@ -271,12 +352,60 @@ ipcMain.handle('job:cancel', (_e, { dir, jobId, stageId }) => {
   } catch (e) { return { error: e.message, code: e.code || 'JOB_CANCEL_FAILED' }; }
 });
 ipcMain.handle('spec:read', (_e, dir) => project.readSpec(dir));
+ipcMain.handle('requirement:read', (_e, dir) => specQuality.migrateRequirement(project.readRequirement(dir), project.readState(dir)?.reqText || ''));
+ipcMain.handle('requirement:save', (_e, { dir, requirement }) => {
+  const previous = project.readRequirement(dir);
+  const asset = specQuality.migrateRequirement(requirement);
+  asset.revision = Number((project.readRequirement(dir)?.revision || 0) + 1);
+  const analysis = specQuality.analyzeRequirement(asset);
+  project.writeRequirement(dir, asset);
+  project.saveJson(dir, 'requirement-quality', analysis);
+  const impact = specQuality.diffRequirement(previous, asset);
+  project.saveJson(dir, 'requirement-change-impact', { ...impact, at: new Date().toISOString(), fromRevision: previous?.revision || 0, toRevision: asset.revision });
+  return { asset, analysis, impact };
+});
+ipcMain.handle('requirement:clarify', async (_e, { dir, requirement }) => {
+  const asset = specQuality.migrateRequirement(requirement);
+  const deterministic = specQuality.buildClarifications(asset);
+  let ai = [];
+  const startedAt = Date.now();
+  let aiError = null;
+  try { ai = await clarifyRequirement(asset, undefined, { dir, stageId: 1 }); } catch (error) { aiError = error.message || String(error); }
+  const settings = readSettings();
+  const seen = new Set(asset.clarifications.map((item) => item.question));
+  const additions = [...deterministic, ...ai.map((item) => ({ id: `CL-AI-${require('crypto').createHash('sha1').update(String(item.question || '')).digest('hex').slice(0, 8)}`, topic: String(item.topic || '需求'), question: String(item.question || ''), answer: '', options: Array.isArray(item.options) ? [...new Set(item.options.map((option) => String(option || '').trim()).filter(Boolean))].slice(0, 4) : [], severity: ['blocker', 'warning', 'info'].includes(item.severity) ? item.severity : 'warning', status: 'open' }))].filter((item) => item.question && !seen.has(item.question) && seen.add(item.question));
+  asset.clarifications = [...asset.clarifications, ...additions];
+  asset.revision = Number((project.readRequirement(dir)?.revision || asset.revision || 0) + 1);
+  project.writeRequirement(dir, asset);
+  const diagnostics = { mode: aiError ? 'rules-fallback' : 'ai+rules', aiOk: !aiError, model: settings.model || null, provider: settings.provider || null, durationMs: Date.now() - startedAt, error: aiError, aiItems: ai.length, ruleItems: deterministic.length };
+  project.saveJson(dir, 'requirement-clarification-run', { ...diagnostics, at: new Date().toISOString() });
+  return { asset, analysis: specQuality.analyzeRequirement(asset), added: additions.length, diagnostics };
+});
+ipcMain.handle('spec:validate', (_e, { spec }) => specQuality.validateSpec(spec));
+ipcMain.handle('migration:preview', (_e, dir) => specQuality.migrationPreview(project.readRequirement(dir), project.readSpec(dir), project.readState(dir)?.reqText || ''));
+ipcMain.handle('migration:apply', (_e, { dir, preview }) => {
+  if (!preview || preview.version !== 1 || !preview.requirement || !preview.spec) return { error: '迁移预览格式无效' };
+  const requirement = specQuality.migrateRequirement(preview.requirement);
+  requirement.revision = Number((project.readRequirement(dir)?.revision || 0) + 1);
+  const quality = specQuality.validateSpec(preview.spec);
+  preview.spec.meta = { ...(preview.spec.meta || {}), migratedAt: new Date().toISOString(), quality };
+  project.writeRequirement(dir, requirement);
+  project.writeSpec(dir, preview.spec);
+  project.saveJson(dir, 'requirement-quality', specQuality.analyzeRequirement(requirement));
+  project.saveJson(dir, 'spec-quality', quality);
+  project.saveJson(dir, 'migration-report', { appliedAt: new Date().toISOString(), changes: preview.changes, warnings: preview.warnings });
+  return { requirement, spec: preview.spec, requirementQuality: specQuality.analyzeRequirement(requirement), specQuality: quality };
+});
 // 規格編輯落盤:保留 meta,並依當前 spec 重算複雜度
 ipcMain.handle('spec:save', (_e, { dir, spec }) => {
   try {
     const old = project.readSpec(dir);
     spec.meta = Object.assign({}, old && old.meta, spec.meta);
     spec.meta.complexity = assessComplexity(spec);
+    const quality = specQuality.validateSpec(spec);
+    spec.meta.quality = quality;
+    spec.meta.changeImpact = specQuality.diffArtifacts(old, spec);
+    project.saveJson(dir, 'spec-quality', quality);
     return project.writeSpec(dir, spec);
   } catch (e) { return { error: e.message }; }
 });
@@ -284,7 +413,7 @@ ipcMain.handle('spec:save', (_e, { dir, spec }) => {
 // LLM:需求 → spec.json(寫入 .taskflow/spec.json);失敗返回 { error },避免 IPC 前綴洩漏
 ipcMain.handle('llm:spec', async (_e, { dir, requirement, jobId }) => {
   try {
-    const spec = await generateSpec(requirement, undefined, jobContext(jobId, dir, 2));
+    const spec = await generateSpec(requirement, undefined, await jobContext(jobId, dir, 2));
     spec.meta = spec.meta || {};
     spec.meta.complexity = assessComplexity(spec);
     return project.writeSpec(dir, spec);
@@ -298,7 +427,7 @@ ipcMain.handle('complexity:assess', (_e, { spec }) => {
 
 // LLM:spec.json → 全棧代碼(寫入專案資料夾根)
 ipcMain.handle('llm:code', async (_e, { dir, jobId }) => {
-  try { return await engine.generateCode(dir, jobContext(jobId, dir, 4)); } catch (e) { return { error: e.message, code: e.code }; }
+  try { return await engine.generateCode(dir, await jobContext(jobId, dir, 4)); } catch (e) { return { error: e.message, code: e.code }; }
 });
 
 // docs/ 文檔落盤
@@ -320,7 +449,7 @@ ipcMain.handle('file:open-external', (_e, { dir, rel }) => {
 // 階段 3:规格 → OpenPencil 原生设计；不生成 HTML/CSS/JS。
 ipcMain.handle('openpencil:generate', async (_e, { dir, jobId }) => {
   try {
-    return await openpencil.generateDesign(dir, undefined, jobContext(jobId, dir, 3), { resourcesPath: process.resourcesPath });
+    return await openpencil.generateDesign(dir, undefined, await jobContext(jobId, dir, 3), { resourcesPath: process.resourcesPath });
   } catch (e) { return { error: e.message }; }
 });
 ipcMain.handle('openpencil:read-state', (_e, dir) => openpencil.readDesignState(dir));
@@ -365,26 +494,94 @@ ipcMain.handle('llm:tests', async (_e, { dir, jobId }) => {
   try {
     const spec = project.readSpec(dir);
     if (!spec) throw new Error('缺少規格 — 請先完成規格確認');
-    const out = await engine.generateTests(dir, spec, jobContext(jobId, dir, 5));
+    const out = await engine.generateTests(dir, spec, await jobContext(jobId, dir, 5));
+    if (out && out.direct === true) return { written: out.written, adapter: out.adapter };
     const files = (out && out.files) || out;
+    if (!files || typeof files !== 'object' || !Object.keys(files).length) throw new Error('测试生成返回零文件，未创建 tests/');
     project.writeTests(dir, files);
-    return { written: Object.keys(files) };
+    const written = Object.keys(files).filter((name) => {
+      const rel = String(name).replace(/^tests[\\/]/, '');
+      try { return fs.existsSync(project.resolveIn(path.join(dir, 'tests'), rel)); } catch { return false; }
+    });
+    if (!written.length) throw new Error('测试文件写入失败：请检查生成文件名与项目目录权限');
+    return { written };
   } catch (e) { return { error: e.message }; }
 });
 ipcMain.handle('test:run', async (_e, payload) => {
   try {
     const { dir, jobId } = typeof payload === 'string' ? { dir: payload, jobId: null } : payload;
-    const ctx = jobContext(jobId, dir, 5);
+    const ctx = await jobContext(jobId, dir, 5);
     const spec = project.readSpec(dir);
     const testData = project.readJson(dir, 'test-data');
     ctx.sandbox = testData && testData.execution ? testData.execution : { mode: 'prefer' };
     const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
-    if (stack.lang !== 'python' && !fs.existsSync(path.join(dir, 'node_modules'))) {
-      logToUI('安裝依賴 npm install…');
-      const install = await require('./services/runner').runCommand({ cmd: 'npm', args: ['install', '--no-audit', '--no-fund'], cwd: dir, signal: ctx.signal, registerCleanup: ctx.registerCleanup, onOutput: logToUI });
-      if (install.code !== 0) throw new Error(install.output.slice(-500) || 'npm install 失敗');
-    }
-    return await runTests(dir, 90000, stack, ctx);
+    const prepared = await prepareTestEnvironment(dir, stack, { ...ctx, onOutput: logToUI });
+    const report = await runTests(dir, 90000, stack, { ...ctx, adapter: prepared.adapter });
+    project.saveJson(dir, 'test-report', report);
+    const reportDir = path.join(dir, '.taskflow');
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'test.junit.xml'), testJUnit(report));
+    fs.writeFileSync(path.join(reportDir, 'test.sarif'), JSON.stringify(testSarif(report), null, 2));
+    return report;
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('browser:smoke', async (_e, { dir, jobId, headless = true }) => {
+  try {
+    const spec = project.readSpec(dir);
+    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+    const ctx = await jobContext(jobId, dir, 5);
+    ctx.runtimeAdapter = detectTestAdapter(dir, stack);
+    ctx.headless = headless;
+    ctx.onEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
+    return await runBrowserSmoke(dir, stack, ctx);
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('browser:agent-start', async (_e, { dir, jobId, headless = true }) => {
+  try {
+    const spec = project.readSpec(dir);
+    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+    const ctx = await jobContext(jobId, dir, 5);
+    ctx.runtimeAdapter = detectTestAdapter(dir, stack);
+    ctx.headless = headless;
+    ctx.onEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
+    return await browserAgents.start(dir, stack, ctx);
+  } catch (e) { return { error: e.message, code: e.code || 'BROWSER_AGENT_START_FAILED' }; }
+});
+ipcMain.handle('browser:chrome-connect', async (_e, { dir, endpoint, baseUrl }) => {
+  try {
+    const ctx = { onEvent: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); } };
+    return await browserAgents.connectChrome(dir, endpoint, baseUrl, ctx);
+  } catch (e) { return { error: e.message, code: e.code || 'CHROME_CONNECT_FAILED' }; }
+});
+ipcMain.handle('browser:agent-tool', async (_e, { sessionId, tool, args }) => {
+  try { return await browserAgents.tool(sessionId, tool, args || {}); }
+  catch (e) { return { error: e.message, code: e.code || 'BROWSER_AGENT_TOOL_FAILED' }; }
+});
+ipcMain.handle('browser:agent-stop', async (_e, sessionId) => {
+  try { return await browserAgents.stop(sessionId); }
+  catch (e) { return { error: e.message, code: e.code || 'BROWSER_AGENT_STOP_FAILED' }; }
+});
+ipcMain.handle('browser:agent-control', async (_e, { sessionId, action }) => {
+  try { return browserAgents.control(sessionId, action); }
+  catch (e) { return { error: e.message, code: e.code || 'BROWSER_AGENT_CONTROL_FAILED' }; }
+});
+ipcMain.handle('e2e:generate', async (_e, dir) => {
+  try {
+    const spec = project.readSpec(dir);
+    if (!spec) throw new Error('缺少规格，无法生成 E2E 场景');
+    return generateE2EPlan(dir, spec);
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('e2e:run', async (_e, { dir, jobId, plan, onlyScenarioIds, headless = true }) => {
+  try {
+    const spec = project.readSpec(dir);
+    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+    const ctx = await jobContext(jobId, dir, 5);
+    ctx.runtimeAdapter = detectTestAdapter(dir, stack);
+    ctx.headless = headless;
+    ctx.onlyScenarioIds = onlyScenarioIds;
+    ctx.onEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
+    return await runE2E(dir, stack, spec, plan || generateE2EPlan(dir, spec), ctx);
   } catch (e) { return { error: e.message }; }
 });
 ipcMain.handle('contract:http', async (_e, { dir, jobId }) => {
@@ -395,7 +592,7 @@ ipcMain.handle('contract:http', async (_e, { dir, jobId }) => {
     const testData = project.readJson(dir, 'test-data');
     const retryConfig = testData && testData.contract && testData.contract.retries;
     const execution = testData && testData.execution;
-    const context = { ...jobContext(jobId, dir, 5), actors: testData && testData.auth && testData.auth.actors, sandbox: execution && execution.http ? execution : undefined };
+    const context = { ...await jobContext(jobId, dir, 5), actors: testData && testData.auth && testData.auth.actors, sandbox: execution && execution.http ? execution : undefined, runtimeAdapter: detectTestAdapter(dir, stack) };
     const report = await runWithRetries(() => runHttpContract(dir, spec, stack, context), retryConfig == null ? 1 : retryConfig);
     const at = new Date().toISOString();
     const history = saveHistory(dir, report);
@@ -429,7 +626,8 @@ function reviewInput(dir) {
     return 5;
   };
   const files = project.tree(dir)
-    .filter((f) => extRe.test(f) && !f.includes('ui-preview') && !f.includes('node_modules'))
+    .filter((f) => extRe.test(f) && !f.includes('ui-preview') && !f.includes('node_modules')
+      && !agentSecurity.isSensitivePath(f) && !agentSecurity.isProtectedPath(f))
     .sort((a, b) => priority(a) - priority(b) || a.localeCompare(b))
     .slice(0, 50)
     .map((f) => { try { return { path: f, content: project.readFile(dir, f).slice(0, 4000) }; } catch { return null; } })
@@ -437,71 +635,276 @@ function reviewInput(dir) {
   return { spec, files };
 }
 
+function reviewBatches(files) {
+  const groups = { auth: [], backend: [], frontend: [], tests: [], config: [] };
+  for (const file of files) {
+    const name = file.path.toLowerCase();
+    const key = /auth|session|user|permission|middleware/.test(name) ? 'auth'
+      : /test|spec/.test(name) ? 'tests'
+        : /public|html|css|client|frontend/.test(name) ? 'frontend'
+          : /package\.json|config|env|ya?ml/.test(name) ? 'config' : 'backend';
+    groups[key].push(file);
+  }
+  return Object.entries(groups).filter(([, list]) => list.length).flatMap(([domain, list]) => {
+    const chunks = [];
+    for (let index = 0; index < list.length; index += 10) chunks.push({ domain, files: list.slice(index, index + 10) });
+    return chunks;
+  });
+}
+
+async function reviewRegression(dir, spec, stack, context, rerun) {
+  if (!rerun) return { regression: reviewService.regressionFromReports(project.readJson(dir, 'test-report'), project.readJson(dir, 'http-contract-report'), project.readState(dir)?.browserTest), reports: null };
+  let test;
+  try { test = await runTests(dir, 90000, stack, context); }
+  catch (error) { test = { ok: false, pass: 0, fail: 1, code: null, issues: [error.message], output: '' }; }
+  project.saveJson(dir, 'test-report', test);
+  let contract;
+  try { contract = await runHttpContract(dir, spec, stack, context); }
+  catch (error) { contract = { pass: 0, fail: 1, results: [], issues: [error.message] }; }
+  project.saveJson(dir, 'http-contract-report', { ...contract, at: new Date().toISOString() });
+  let browser;
+  try {
+    const plan = generateE2EPlan(dir, spec);
+    browser = await runE2E(dir, stack, spec, plan, { ...context, headless: true });
+  } catch (error) { browser = { ok: false, total: 0, pass: 0, fail: 1, quality: { ok: false, issues: [error.message] }, results: [] }; }
+  const state = project.readState(dir) || {};
+  project.saveState(dir, { ...state, testReal: test, contractTest: contract, browserTest: browser });
+  return { regression: reviewService.regressionFromReports(test, contract, browser), reports: { test, contract, browser } };
+}
+
+async function executeReview(dir, jobId, options = {}) {
+  const startedAt = new Date().toISOString();
+  const { spec, files } = reviewInput(dir);
+  const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
+  const ctx = await jobContext(jobId, dir, 6);
+  ctx.runtimeAdapter = detectTestAdapter(dir, stack);
+  const aiFindings = [];
+  for (const batch of reviewBatches(files)) {
+    const result = await engine.reviewCode(dir, batch.files, { ...spec, reviewDomain: batch.domain }, ctx);
+    aiFindings.push(...result.map((item) => ({ ...item, category: item.category || batch.domain })));
+  }
+  const staticResult = staticCheck(dir, stack);
+  const securityFindings = reviewService.scanSecurity(dir);
+  let dependencyFindings = reviewService.scanDependencies(dir);
+  if (fs.existsSync(path.join(dir, 'package-lock.json'))) {
+    try {
+      const audit = await require('./infrastructure/runner').runCommand({ cmd: process.platform === 'win32' ? 'npm.cmd' : 'npm', args: ['audit', '--json', '--omit=dev'], cwd: dir, timeoutMs: 30000, signal: ctx.signal, registerCleanup: ctx.registerCleanup, maxOutputBytes: 1000000 });
+      const parsed = JSON.parse(audit.output || '{}');
+      dependencyFindings = reviewService.dedupe([...dependencyFindings, ...reviewService.dependencyAuditFindings(parsed)]);
+    } catch (error) {
+      dependencyFindings.push({ source: 'dependency', ruleId: 'npm-audit-unavailable', severity: 'low', category: 'dependencies', file: 'package-lock.json', line: '', desc: `依赖漏洞数据库检查不可用：${error.message}`, evidence: '' });
+    }
+  }
+  const regressionRun = await reviewRegression(dir, spec, stack, ctx, options.rerunRegression === true);
+  const report = reviewService.buildReport({ staticResult, aiFindings, securityFindings, dependencyFindings, regression: regressionRun.regression, startedAt, files });
+  if (regressionRun.reports) report.verificationReports = regressionRun.reports;
+  reviewService.saveReviewReport(dir, report);
+  return report;
+}
+
+async function reviewRepairTargets(dir, relativePaths) {
+  const selected = new Set((relativePaths || []).filter(Boolean));
+  const { spec, files } = reviewInput(dir);
+  const targetFiles = files.filter((file) => selected.has(file.path));
+  const ctx = await jobContext(null, dir, 6);
+  const aiFindings = [];
+  for (const batch of reviewBatches(targetFiles)) {
+    const result = await engine.reviewCode(dir, batch.files, { ...spec, reviewDomain: batch.domain, reviewMode: 'repair-verification' }, ctx);
+    aiFindings.push(...result.map((item) => ({ ...item, category: item.category || batch.domain })));
+  }
+  const securityFindings = reviewService.scanSecurity(dir).filter((item) => selected.has(item.file));
+  const dependencyFindings = selected.has('package.json') || selected.has('package-lock.json') ? reviewService.scanDependencies(dir) : [];
+  return reviewService.dedupe([...reviewService.normalizeAIFindings(aiFindings, targetFiles), ...securityFindings, ...dependencyFindings]);
+}
+
 ipcMain.handle('fix:with-output', async (_e, { dir, output, jobId }) => {
   try {
     project.saveJson(dir, 'test-fix', { output });
-    return await engine.fix(dir, 'test', output, jobContext(jobId, dir, 5));
+    return await engine.fix(dir, 'test', output, await jobContext(jobId, dir, 5));
   } catch (e) { return { error: e.message }; }
 });
 ipcMain.handle('llm:review', async (_e, { dir, jobId }) => {
   try {
-    const { spec, files } = reviewInput(dir);
-    const stack = resolveStack(spec && spec.techStack && spec.techStack.selected);
-    const findings = await engine.reviewCode(dir, files, spec, jobContext(jobId, dir, 6));
-    const st = staticCheck(dir, stack);   // 靜態檢查(語法)
-    const staticFindings = st.errors.map(e => ({ severity: 'high', file: e.file, line: '', desc: '靜態檢查(語法): ' + e.message }));
-    const merged = [...staticFindings, ...findings];
-    project.saveJson(dir, 'review', { findings: merged, static: st, at: new Date().toISOString() });
-    return { findings: merged, static: st };
+    return await executeReview(dir, jobId);
   } catch (e) { return { error: e.message }; }
 });
-// 描述語意相似度:CJK 二元組 + ASCII 詞做 token,重疊率 ≥0.5 視為同類問題
-function sig(s) {
-  const t = String(s || '').toLowerCase();
-  const out = new Set();
-  t.replace(/[a-z0-9]{3,}/g, (w) => out.add(w));
-  const cjk = t.replace(/[^\u4e00-\u9fff]/g, '');
-  for (let i = 0; i < cjk.length - 1; i++) out.add(cjk.slice(i, i + 2));
-  return out;
-}
-function similarDesc(a, b) {
-  const A = sig(a), B = sig(b);
-  if (!A.size || !B.size) return false;
-  let inter = 0;
-  for (const x of A) if (B.has(x)) inter++;
-  return inter / Math.min(A.size, B.size) >= 0.5;
-}
-
 ipcMain.handle('fix:with-findings', async (_e, { dir, findings }) => {
+  const repairStartedAt = new Date().toISOString();
   try {
-    project.saveJson(dir, 'review-fix', { findings });
-    const gen = await engine.fix(dir, 'review', findings);
-    const { spec, files } = reviewInput(dir);
-    const after = await engine.reviewCode(dir, files, spec);
+    const requested = Array.isArray(findings) ? findings.filter(Boolean) : [];
+    if (!requested.length) return { written: [], resolved: 0, stillOpen: [], findings: [], batches: [], errors: [] };
+    project.saveJson(dir, 'review-fix', { findings: requested });
+    const planned = engine.repairStrategy().endsWith('batches')
+      ? planRepairBatches(requested, 4)
+      : [{ id: 'repair-1', category: 'project', file: '(workspace)', findings: requested }];
+    const maxBatches = 12;
+    const batches = planned.slice(0, maxBatches);
+    const written = new Set();
+    const batchResults = [];
+    const latestByFile = new Map();
+    for (const finding of requested) latestByFile.set(finding.file, [...(latestByFile.get(finding.file) || []), finding]);
+    const stack = resolveStack(project.readSpec(dir)?.techStack?.selected);
+    const validationContext = await jobContext(null, dir, 6);
+    validationContext.runtimeAdapter = detectTestAdapter(dir, stack);
+    let baselineStaticErrors = (staticCheck(dir, stack).errors || []).length;
+    let baselineTestFail = Number(project.readJson(dir, 'test-report')?.fail);
+    if (!Number.isFinite(baselineTestFail)) {
+      try { baselineTestFail = Number((await runTests(dir, 90000, stack, validationContext)).fail) || 0; }
+      catch { baselineTestFail = Number.MAX_SAFE_INTEGER; }
+    }
+    let noProgress = 0;
+    for (let index = 0; index < batches.length; index += 1) {
+      const batch = batches[index];
+      const currentForFile = latestByFile.get(batch.file) || [];
+      const activeFindings = batch.findings.filter((item) => currentForFile.some((candidate) => sameRootCause(item, candidate)));
+      if (!activeFindings.length) {
+        batchResults.push({ id: batch.id, file: batch.file, category: batch.category, issueCount: batch.findings.length, ok: true, status: 'skipped', reason: '前一批修复已消除该根因' });
+        if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_batch', status: 'skipped', index: index + 1, total: batches.length, file: batch.file, category: batch.category, issueCount: batch.findings.length, reason: '前一批修复已消除该根因' });
+        continue;
+      }
+      const checkpoint = reviewService.createReviewCheckpoint(dir);
+      const allowedFiles = [...new Set(activeFindings.map((finding) => finding.file).filter(Boolean))];
+      if (activeFindings.some((finding) => finding.source === 'dependency' || finding.category === 'dependencies')) allowedFiles.push('package.json', 'package-lock.json', 'npm-shrinkwrap.json');
+      if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_batch', status: 'running', index: index + 1, total: batches.length, file: batch.file, category: batch.category, issueCount: batch.findings.length });
+      try {
+        const result = await engine.fix(dir, 'review', activeFindings);
+        const changed = Array.isArray(result?.written) ? result.written : [];
+        reviewService.enforceReviewScope(dir, checkpoint, allowedFiles);
+        const budget = reviewService.reviewChangeBudget(dir, checkpoint, allowedFiles, { maxFiles: 3, maxChangedLines: 400 });
+        if (!changed.length) throw new Error('Agent 未产生文件修改');
+        if (!budget.ok) throw new Error(`修改超出预算：${budget.changedFiles.length}/${budget.maxFiles} 文件，${budget.changedLines}/${budget.maxChangedLines} 行`);
+        const staticResult = staticCheck(dir, stack);
+        const staticErrors = (staticResult.errors || []).length;
+        let testResult;
+        try { testResult = await runTests(dir, 90000, stack, validationContext); }
+        catch (error) { testResult = { ok: false, fail: baselineTestFail + 1, issues: [error.message] }; }
+        const testFail = Number(testResult.fail) || 0;
+        const localAfter = await reviewRepairTargets(dir, allowedFiles);
+        const assessment = assessBatchConvergence(activeFindings, localAfter, { baselineFindings: currentForFile, staticOk: staticErrors <= baselineStaticErrors, testsOk: testFail <= baselineTestFail });
+        if (!assessment.ok) throw new Error(`收敛验证失败：${assessment.reason}`);
+        for (const file of changed) written.add(file);
+        latestByFile.set(batch.file, localAfter.filter((item) => item.file === batch.file));
+        baselineStaticErrors = staticErrors;
+        baselineTestFail = Math.min(baselineTestFail, testFail);
+        noProgress = 0;
+        batchResults.push({ id: batch.id, file: batch.file, category: batch.category, issueCount: activeFindings.length, ok: true, status: 'resolved', remaining: assessment.stillOpen.length, changedLines: budget.changedLines, changedFiles: budget.changedFiles });
+        if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_batch', status: 'completed', index: index + 1, total: batches.length, file: batch.file, category: batch.category, issueCount: batch.findings.length, changedLines: budget.changedLines, changedFiles: budget.changedFiles });
+      } catch (error) {
+        const restored = reviewService.restoreReviewCheckpoint(dir, checkpoint);
+        noProgress += 1;
+        batchResults.push({ id: batch.id, file: batch.file, category: batch.category, issueCount: activeFindings.length, ok: false, status: 'rolled_back', error: error.message, restored });
+        if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_batch', status: 'failed', index: index + 1, total: batches.length, file: batch.file, category: batch.category, issueCount: batch.findings.length, error: error.message });
+        if (noProgress >= 2) {
+          for (const [offset, pending] of batches.slice(index + 1).entries()) {
+            batchResults.push({ id: pending.id, file: pending.file, category: pending.category, issueCount: pending.findings.length, ok: false, status: 'stopped', error: '连续 2 批未收敛，已停止自动修改' });
+            if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_batch', status: 'stopped', index: index + 2 + offset, total: batches.length, file: pending.file, category: pending.category, issueCount: pending.findings.length, error: '连续 2 批未收敛，已停止自动修改' });
+          }
+          break;
+        }
+      }
+    }
+    const report = await executeReview(dir, null, { rerunRegression: true });
+    const after = report.findings;
     // 回驗:整包重生成後行號會漂移,故以「同檔 + 描述語意相似」判定(不採信行號)
-    const stillOpen = (findings || []).filter((f) =>
-      after.some((a) => a.file === f.file && similarDesc(a.desc, f.desc))
-    );
-    project.saveJson(dir, 'review', { findings: after, at: new Date().toISOString() });
-    return { ...gen, resolved: (findings || []).length - stillOpen.length, stillOpen, findings: after };
+    const stillOpen = remainingFindings(requested, after);
+    const errors = batchResults.filter((batch) => !batch.ok);
+    const result = { written: [...written], resolved: requested.length - stillOpen.length, stillOpen, findings: after, report, batches: batchResults, errors, limited: planned.length > maxBatches, plannedBatches: planned.length, maxBatches };
+    const audit = buildRepairAudit({ ...result, total: requested.length, startedAt: repairStartedAt, completedAt: new Date().toISOString() });
+    project.saveJson(dir, 'review-repair-report', audit);
+    if (win && !win.isDestroyed()) win.webContents.send('agent:event', { type: 'review_repair_complete', outcome: audit.outcome, ...audit.summary, durationMs: audit.durationMs });
+    return { ...result, audit };
   } catch (e) { return { error: e.message }; }
 });
 
 // 設定(API key 等)
 ipcMain.handle('settings:get', () => readSettings());
-ipcMain.handle('settings:set', (_e, s) => writeSettings(s));
+ipcMain.handle('settings:set', (_e, s) => {
+  try { return writeSettings(s); } catch (error) { return { error: error.message, code: error.code || 'SETTINGS_WRITE_FAILED' }; }
+});
+ipcMain.handle('settings:test', async (_e, settings) => {
+  const startedAt = Date.now();
+  try {
+    const output = await callLLM({ system: '只回答 OK。', user: '连接测试' }, settings, { operation: '连接测试', maxTokens: 16, timeoutMs: 20000 });
+    return { ok: true, durationMs: Date.now() - startedAt, model: settings.model, output: String(output).slice(0, 80) };
+  } catch (error) { return { ok: false, durationMs: Date.now() - startedAt, model: settings.model, error: error.message }; }
+});
 
 // token 用量(成本計量)
 ipcMain.handle('usage:get', () => getUsage());
 ipcMain.handle('usage:reset', () => resetUsage());
+ipcMain.handle('diagnostics:get', (_e, dir) => ({ recent: diagnostics.tail(30), interrupted: Object.values(workflowStore.loadWorkflow(dir).stages || {}).includes('interrupted') }));
+ipcMain.handle('diagnostics:export', async (_e, dir) => {
+  try {
+    const result = await dialog.showSaveDialog(win, { title: '导出 TaskFlow 诊断包', defaultPath: `taskflow-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    fs.writeFileSync(result.filePath, JSON.stringify(diagnostics.createBundle(dir), null, 2));
+    return { canceled: false, path: result.filePath };
+  } catch (error) { return { error: error.message, code: 'DIAGNOSTICS_EXPORT_FAILED' }; }
+});
+ipcMain.handle('prompt:list', (_e, dir) => project.listPrompts(dir));
+ipcMain.handle('prompt:read', (_e, { dir, id }) => project.readPrompt(dir, id));
+ipcMain.handle('insights:versions', (_e, dir) => insights.versions(dir));
+ipcMain.handle('insights:snapshot', (_e, { dir, id }) => insights.snapshot(dir, id));
+ipcMain.handle('insights:rollback', (_e, { dir, id }) => {
+  const result = insights.rollback(dir, id, project);
+  if (result.type === 'requirement') project.saveJson(dir, 'requirement-quality', specQuality.analyzeRequirement(result.restored));
+  else project.saveJson(dir, 'spec-quality', specQuality.validateSpec(result.restored));
+  try { workflowStore.dispatchWorkflow(dir, { type: 'REVERT_TO_STAGE', stageId: result.type === 'requirement' ? 1 : 2 }); } catch {}
+  return result;
+});
+ipcMain.handle('insights:trends', (_e, dir) => insights.trends(dir));
+ipcMain.handle('git:summary', (_e, dir) => gitCenter.summary(dir));
+ipcMain.handle('git:diff', (_e, { dir, rel, staged }) => gitCenter.diff(dir, rel, staged));
+ipcMain.handle('git:checkpoint', (_e, dir) => gitCenter.checkpoint(dir));
+ipcMain.handle('delivery:get', (_e, dir) => ({ policy: delivery.getPolicy(dir), evaluation: delivery.evaluate(dir) }));
+ipcMain.handle('delivery:set-policy', (_e, { dir, id }) => ({ policy: delivery.savePolicy(dir, id), evaluation: delivery.evaluate(dir) }));
+ipcMain.handle('delivery:ci-preview', (_e, dir) => delivery.previewCI(dir));
+ipcMain.handle('delivery:ci-apply', (_e, { dir, sha256 }) => delivery.applyCI(dir, sha256));
+ipcMain.handle('backup:export', async (_e, dir) => {
+  const result = await dialog.showSaveDialog(win, { title: '导出 TaskFlow 工作区备份', defaultPath: `${path.basename(dir)}-${new Date().toISOString().slice(0, 10)}.taskflow-backup`, filters: [{ name: 'TaskFlow Backup', extensions: ['taskflow-backup'] }] });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  const backup = workspaceBackup.create(dir); fs.writeFileSync(result.filePath, backup.buffer); return { canceled: false, path: result.filePath, manifest: backup.manifest };
+});
+ipcMain.handle('backup:inspect', async () => {
+  const result = await dialog.showOpenDialog(win, { title: '选择 TaskFlow 工作区备份', properties: ['openFile'], filters: [{ name: 'TaskFlow Backup', extensions: ['taskflow-backup'] }] });
+  if (result.canceled || !result.filePaths[0]) return { canceled: true };
+  const inspected = workspaceBackup.inspectBuffer(fs.readFileSync(result.filePaths[0])); const id = require('crypto').randomUUID(); restorePreviews.set(id, { archive: inspected.archive, expiresAt: Date.now() + 10 * 60 * 1000 }); return { canceled: false, id, preview: inspected.preview };
+});
+ipcMain.handle('backup:restore', (_e, { dir, id }) => { const cached = restorePreviews.get(id); if (!cached || cached.expiresAt < Date.now()) throw new Error('恢复预览已过期，请重新选择备份'); restorePreviews.delete(id); return workspaceBackup.restore(dir, cached.archive); });
+ipcMain.handle('template:list', () => templateLibrary.list(path.join(app.getPath('userData'), 'templates')));
+ipcMain.handle('template:create', (_e, { dir, name, description }) => templateLibrary.create(path.join(app.getPath('userData'), 'templates'), dir, name, description));
+ipcMain.handle('template:choose-target', async (_e, id) => { const selected = await dialog.showOpenDialog(win, { title: '选择空工作区以应用模板', properties: ['openDirectory', 'createDirectory'] }); if (selected.canceled || !selected.filePaths[0]) return { canceled: true }; const dir = selected.filePaths[0]; return { canceled: false, dir, preview: templateLibrary.preview(path.join(app.getPath('userData'), 'templates'), id, dir) }; });
+ipcMain.handle('template:apply', (_e, { id, dir, token }) => { const result = templateLibrary.apply(path.join(app.getPath('userData'), 'templates'), id, dir, token); project.openProject(dir); return { ...result, dir }; });
+ipcMain.handle('template:remove', (_e, id) => templateLibrary.remove(path.join(app.getPath('userData'), 'templates'), id));
+ipcMain.handle('stack:list', () => stackRegistry.listStacks());
+ipcMain.handle('stack:save', (_e, adapter) => stackRegistry.saveAdapter(adapter));
+ipcMain.handle('stack:remove', (_e, id) => stackRegistry.removeAdapter(id));
+ipcMain.handle('audit:preview', (_e, dir) => auditBundle.preview(dir));
+ipcMain.handle('audit:create', (_e, { dir, token }) => auditBundle.create(dir, token));
+ipcMain.handle('extension:list', () => extensions.list());
+ipcMain.handle('extension:register', (_e, manifest) => extensions.register(manifest));
+ipcMain.handle('extension:remove', (_e, id) => extensions.remove(id));
+ipcMain.handle('health:get', async (_e, dir) => {
+  const pi = resolvePiRuntime({ resourcesPath: process.resourcesPath });
+  const op = await openpencil.status({ resourcesPath: process.resourcesPath });
+  let browserPath = ''; try { browserPath = require('playwright').chromium.executablePath(); } catch {}
+  const settings = readSettings();
+  return health.inspect({ dir, userData: app.getPath('userData'), agentHarnessAvailable: true, agentHarnessDetail: `${agentSdkPackage.name} ${agentSdkPackage.version}`, piAvailable: pi.source === 'path' || fs.existsSync(pi.bin), piDetail: pi.source, openPencilAvailable: op.available, openPencilDetail: op.available ? `CLI ${op.version}` : op.error, browserAvailable: !!browserPath && fs.existsSync(browserPath), browserDetail: browserPath ? path.basename(browserPath) : '未安装', encryptionAvailable: canEncrypt(), modelConfigured: !!settings.model && !!settings.apiKey, modelDetail: settings.model || '未配置', jobs: jobs.list(), runtime: { app: app.getVersion(), electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome, platform: `${process.platform} ${process.arch}` } });
+});
+ipcMain.handle('retention:preview', (_e, { dir, policy }) => retention.preview(dir, policy));
+ipcMain.handle('retention:apply', (_e, { dir, policy, token }) => retention.apply(dir, policy, token));
+ipcMain.handle('retention:trash', (_e, dir) => retention.listTrash(dir));
+ipcMain.handle('retention:restore', (_e, { dir, runId }) => retention.restore(dir, runId));
 
 // 演示模式:開無 preload 的子視窗(window.taskflow 為空 → 走 mock 流程,無需 API key)
 ipcMain.handle('demo:open', () => {
   const d = new BrowserWindow({
     width: 1280, height: 820, title: 'TaskFlow 演示(無需 API key)',
     backgroundColor: '#F7F8FA',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false },
   });
   d.loadFile(path.join(__dirname, 'build', 'index.html'));   // 無 preload → mock 模式
+  d.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  d.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('file://')) event.preventDefault(); });
   d.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });

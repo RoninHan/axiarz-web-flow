@@ -5,10 +5,10 @@ export const EXAMPLES = [
   { label: '內部工單系統', text: '一個內部工單系統:員工登入、提交工單、主管分派與處理、狀態追蹤(待處理 / 處理中 / 已關閉)、列表分頁與統計儀表板。含角色權限(員工 / 主管 / 管理員)。' },
 ];
 
-export interface SpecFeature { id: string; name: string; desc: string; priority: string; }
+export interface SpecFeature { id: string; name: string; desc: string; priority: string; dependsOn?: string[]; acceptanceCriteria?: string[]; }
 export interface SpecField { name: string; type: string; cons: string[]; fk: string; enumVals: string; }
-export interface SpecModel { name: string; fields: SpecField[]; }
-export interface SpecApi { method: string; path: string; req: string; resp: string; auth: string; }
+export interface SpecModel { name: string; fields: SpecField[]; featureIds?: string[]; }
+export interface SpecApi { method: string; path: string; req: string; resp: string; auth: string; featureIds?: string[]; }
 export interface StackOpt { id: string; label: string; frontend: string; backend: string; db: string; auth: string; custom?: boolean; }
 export interface DeployOpt { id: string; label: string; desc: string; custom?: boolean; }
 

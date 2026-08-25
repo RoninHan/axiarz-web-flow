@@ -1,6 +1,43 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { probeContracts, requestBody } = require('../services/http-contract');
+const { probeContracts, requestBody, buildActors, resolveEndpoint } = require('../modules/testing/http-contract');
+
+test('无注册接口时不虚构必然不存在的随机账号', async () => {
+  const spec = { apiContracts: [
+    { method: 'POST', path: '/api/auth/login', auth: 'none', request: { username: 'string', password: 'string' }, response: { 200: { token: 'string' }, 401: { error: 'string' } } },
+    { method: 'GET', path: '/api/private', auth: 'admin', response: { 200: { ok: 'boolean' }, 401: { error: 'string' } } },
+  ] };
+  assert.deepEqual(buildActors(spec, {}, 'suffix'), []);
+  const calls = [];
+  const report = await probeContracts('http://app.test', spec, { fetchImpl: async (url) => {
+    calls.push(url);
+    return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } });
+  } });
+  assert.equal(calls.filter((url) => url.endsWith('/api/auth/login')).length, 0);
+  assert.match(report.results[0].issues.join(' '), /未配置可用测试账号/);
+  assert.ok(report.results.some((result) => result.scenario === 'authorized_blocked'));
+});
+
+test('无注册接口时使用项目声明的种子账号登录', async () => {
+  const spec = { apiContracts: [
+    { method: 'POST', path: '/api/auth/login', auth: 'none', request: { username: 'string', password: 'string' }, response: { 200: { token: 'string' }, 401: { error: 'string' } } },
+    { method: 'GET', path: '/api/private', auth: 'admin', response: { 200: { ok: 'boolean' }, 401: { error: 'string' } } },
+  ] };
+  const seen = [];
+  const json = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const report = await probeContracts('http://app.test', spec, {
+    actors: [{ role: 'admin', username: 'admin', password: 'admin123', register: false }],
+    fetchImpl: async (url, init) => {
+      seen.push({ url, init });
+      if (url.endsWith('/api/auth/login')) return json({ token: 'seed-token' }, 200);
+      if (init.headers.authorization) return json({ ok: true }, 200);
+      return json({ error: 'unauthorized' }, 401);
+    },
+  });
+  assert.equal(report.fail, 0);
+  const login = seen.find((call) => call.url.endsWith('/api/auth/login'));
+  assert.deepEqual(JSON.parse(login.init.body), { username: 'admin', password: 'admin123' });
+});
 
 test('HTTP 契約逐端點驗證狀態碼與響應欄位', async () => {
   const spec = { apiContracts: [{ method: 'GET', path: '/api/items', response: { 200: { items: 'array' } } }] };
@@ -30,6 +67,27 @@ test('请求 schema 生成最小可发送样例', () => {
   assert.deepEqual(requestBody({ request: { body: { email: 'string', active: 'boolean', count: 'integer' } } }), {
     email: 'test@example.com', active: true, count: 1,
   });
+});
+
+test('GET 与 HEAD 契约不会向 fetch 发送请求体', async () => {
+  const calls = [];
+  const spec = { apiContracts: [
+    { method: 'GET', path: '/api/items', request: { query: { page: 'integer' } }, response: { 200: { items: 'array' } } },
+    { method: 'HEAD', path: '/health', request: { probe: 'string' }, response: { 200: '' } },
+  ] };
+  await probeContracts('http://app.test', spec, { fetchImpl: async (_url, init) => {
+    calls.push(init);
+    return new Response(init.method === 'HEAD' ? null : JSON.stringify({ items: [] }), { status: 200, headers: init.method === 'HEAD' ? {} : { 'content-type': 'application/json' } });
+  } });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((call) => call.body === undefined));
+  assert.ok(calls.every((call) => !('content-type' in call.headers)));
+});
+
+test('通用 :id 参数优先使用所属资源类型的动态 ID', () => {
+  const resources = { id: 'last-generic', newsId: 'news-42', messageId: 'message-7' };
+  assert.equal(resolveEndpoint({ path: '/api/news/:id' }, resources), '/api/news/news-42');
+  assert.equal(resolveEndpoint({ path: '/api/messages/:id' }, resources), '/api/messages/message-7');
 });
 
 test('认证编排提取 Token、注入 Authorization 并验证未授权场景', async () => {

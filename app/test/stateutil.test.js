@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { initialProjectState } = require('../services/stateutil');
+const { initialProjectState } = require('../infrastructure/stateutil');
 
 test('新專案建立新版 renderer 可恢復的初始狀態', () => {
   const state = initialProjectState(null, '2026-08-17T00:00:00.000Z');

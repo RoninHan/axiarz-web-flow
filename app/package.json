@@ -19,6 +19,7 @@
     "dist": "electron-builder",
     "dev:web": "vite",
     "build:web": "vite build",
+    "browser:install": "playwright install chromium",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm test && npm run build:web",
     "vendor:pi": "npm install --prefix resources/pi-runtime --omit=dev --no-audit --no-fund",
@@ -41,7 +42,8 @@
       "main.js",
       "preload.js",
       "webview-preload.js",
-      "services/**/*",
+      "modules/**/*",
+      "infrastructure/**/*",
       "packages/**/*",
       "build/**/*"
     ],
@@ -64,6 +66,13 @@
           "openpencil-runner.cjs",
           "node_modules/**/*"
         ]
+      },
+      {
+        "from": "resources/skills",
+        "to": "skills",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
@@ -83,6 +92,7 @@
     }
   },
   "dependencies": {
+    "playwright": "^1.62.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "zustand": "^5.0.15"

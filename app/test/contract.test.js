@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { contractCheck } = require('../services/contract');
+const { contractCheck } = require('../modules/codegen/contract');
 
 function makeDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'tf-contract-')); }
 function writeFiles(dir, files) {
@@ -28,6 +28,7 @@ test('完整專案無契約缺失', () => {
     'server.js': 'app.get("/api/v1/projects"); app.post("/api/v1/projects/:projectId/tasks"); CREATE TABLE users; CREATE TABLE tasks;',
     'public/index.html': '<html></html>',
     'public/style.css': 'body{}',
+    'public/app.js': 'void 0;',
     'package.json': '{}',
     '.gitignore': 'node_modules/\n.env\n*.db',
     'README.md': '# 專案',
@@ -41,6 +42,7 @@ test('工程化文件(.gitignore/README)缺失被偵測', () => {
     'server.js': 'app.get("/api/v1/projects"); CREATE TABLE users; CREATE TABLE tasks;',
     'public/index.html': '<html></html>',
     'public/style.css': 'body{}',
+    'public/app.js': 'void 0;',
     'package.json': '{}',
   });
   const issues = contractCheck(dir, spec);
@@ -104,6 +106,7 @@ test('分層後端(routes/controllers/models 目錄)被契約檢查識別', () =
     'controllers/projects.controller.js': 'exports.list=(req,res)=>res.status(200).json({});',
     'public/index.html': '<html></html>',
     'public/style.css': 'body{}',
+    'public/app.js': 'void 0;',
     'package.json': '{}',
     '.gitignore': 'node_modules/',
     'README.md': '# x',
@@ -119,6 +122,7 @@ test('FastAPI 路由(@router.get 裝飾器)被契約檢查識別', () => {
     'routers/projects.py': '@router.get("/api/v1/projects")\n@router.post("/api/v1/projects/:projectId/tasks")',
     'public/index.html': '<html></html>',
     'public/style.css': 'body{}',
+    'public/app.js': 'void 0;',
     'requirements.txt': 'fastapi\nuvicorn',
     '.gitignore': '__pycache__/',
     'README.md': '# x',

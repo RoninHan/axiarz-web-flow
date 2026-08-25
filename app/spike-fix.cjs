@@ -4,9 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const project = require('./services/project');
-const settings = require('./services/settings');
-const engine = require('./services/engine');
+const project = require('./modules/workspace/project');
+const settings = require('./infrastructure/settings');
+const engine = require('./modules/codegen/engine');
 
 const hash = (f) => { try { return crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex').slice(0, 8); } catch { return ''; } };
 

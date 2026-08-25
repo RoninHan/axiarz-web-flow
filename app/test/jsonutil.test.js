@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { extractJSON } = require('../services/jsonutil');
+const { extractJSON } = require('../infrastructure/jsonutil');
 
 test('提取純 JSON 物件', () => {
   assert.deepEqual(extractJSON('{"a":1,"b":[2]}'), { a: 1, b: [2] });

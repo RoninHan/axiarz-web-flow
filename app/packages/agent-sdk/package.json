@@ -1,0 +1,25 @@
+{
+  "name": "@taskflow/agent-sdk",
+  "version": "0.2.0",
+  "description": "Provider-neutral Agent Harness with tools, policy gates, budgets, events, checkpoints and isolated workers",
+  "private": true,
+  "main": "index.js",
+  "types": "index.d.ts",
+  "type": "commonjs",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "require": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "*.js",
+    "*.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.18"
+  },
+  "license": "UNLICENSED"
+}

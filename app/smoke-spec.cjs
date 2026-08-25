@@ -15,8 +15,8 @@ app.on('window-all-closed', () => {});
 const REQUIREMENT = '一个内部工单系统：员工登录和提交工单，主管分派与处理，支持状态追踪、列表分页、统计仪表板，以及员工、主管、管理员角色权限。';
 
 app.whenReady().then(async () => {
-  const { readSettings } = require('./services/settings');
-  const { generateSpec, setProgressHandler } = require('./services/llm');
+  const { readSettings } = require('./infrastructure/settings');
+  const { generateSpec, setProgressHandler } = require('./modules/ai/llm');
   const settings = readSettings();
   if (!settings.apiKey) {
     console.error('FAIL 当前桌面应用未保存可读取的 API key（userData=' + app.getPath('userData') + '）');

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveRuntime, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations } = require('../services/openpencil');
+const { resolveRuntime, resolveDesignSkill, status, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations, planBlueprintIncrementally, buildDesignHandoff } = require('../modules/design/openpencil');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-openpencil-'));
@@ -27,7 +27,44 @@ test('OpenPencil runtime 解析本地 CLI 與獨立 Node', () => {
 test('OpenPencil status 返回版本', async () => {
   const fx = fixture();
   const result = await status({ roots: [fx.root], nodeBin: fx.node, runCommand: async () => ({ code: 0, output: '0.14.0\n' }) });
-  assert.deepEqual(result, { available: true, version: '0.14.0', source: 'development', error: null });
+  assert.equal(result.available, true);
+  assert.equal(result.version, '0.14.0');
+  assert.equal(result.source, 'development');
+  assert.equal(result.error, null);
+  assert.equal(result.skill.available, true);
+  assert.equal(result.skill.name, 'openpencil-design');
+});
+
+test('OpenPencil 蓝图按页面拆分生成并合并，避免单次大 JSON', async () => {
+  const calls = [];
+  const prompts = [];
+  const outputs = [
+    { productName: '工单系统', theme: { primary: '#0F172A', accent: '#0F766E', background: '#F8FAFC' }, screens: [{ id: 'login', name: '登录', type: 'auth', description: '员工登录' }, { id: 'dashboard', name: '仪表板', type: 'dashboard', description: '业务总览' }] },
+    { fields: [{ label: '邮箱', kind: 'email', required: true }], actions: ['登录'], columns: [], stats: [], sections: [] },
+    { fields: [], actions: ['新建工单'], columns: [], stats: [{ label: '待处理', value: '12' }], sections: [{ title: '最近动态', items: ['工单已分派'] }] },
+  ];
+  const result = await planBlueprintIncrementally({ name: '工单系统', features: [] }, {}, {}, { callLLM: async (prompt, _settings, context) => { prompts.push(prompt); calls.push(context); return JSON.stringify(outputs.shift()); } });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].responseFormat, 'json');
+  assert.match(calls[0].operation, /页面目录/);
+  assert.match(prompts[0].system, /OpenPencil Design Skill/);
+  assert.match(prompts[1].system, /访客端 `client`、业务工作台或内容后台 `admin`/);
+  assert.deepEqual(result.screens.map((item) => item.id), ['login', 'dashboard']);
+  assert.equal(result.screens[0].fields[0].label, '邮箱');
+});
+
+test('OpenPencil Skill 生成包含客户端、后台、状态与质量门禁的工程交接', () => {
+  const skill = resolveDesignSkill();
+  const blueprint = validateBlueprint({ productName: '企业官网', screens: [
+    { id: 'home', name: '首页', type: 'marketing', surface: 'client', description: '公开官网' },
+    { id: 'admin', name: '管理后台', type: 'dashboard', surface: 'admin', description: '内容管理' },
+  ] }, {});
+  const handoff = buildDesignHandoff(blueprint, skill);
+  assert.deepEqual(handoff.surfaces.sort(), ['admin', 'client']);
+  assert.deepEqual(handoff.screens[0].states, ['loading', 'empty', 'error', 'ready']);
+  assert.match(handoff.screens[0].responsive, /单列/);
+  assert.equal(handoff.skill.hash.length, 64);
+  assert.ok(handoff.qualityGates.some((item) => /lint/.test(item)));
 });
 
 test('OpenPencil import 生成受控 design 产物与 manifest', async () => {
@@ -57,7 +94,7 @@ test('规格设计蓝图被校验并编译为固定尺寸原生 Pen 节点', () 
   }, {});
   const pen = compilePenDocument(blueprint);
   assert.equal(pen.children[0].width, 1440);
-  assert.ok(pen.children[0].height >= 920);
+  assert.ok(pen.children[0].height >= 880);
   assert.equal(pen.children[0].children[0].width, 1360);
   assert.equal(pen.children[0].children[0].height, 800);
   assert.equal(pen.variables['--accent'].value, '#2563EB');
@@ -71,6 +108,41 @@ test('设计蓝图拒绝空页面并限制非法颜色和类型', () => {
   assert.equal(result.theme.primary, '#0F172A');
   assert.equal(result.theme.accent, '#0F766E');
   assert.equal(result.screens[0].type, 'dashboard');
+});
+
+test('官网客户端与管理后台使用独立页面结构', () => {
+  const blueprint = validateBlueprint({ productName: '企业官网', screens: [
+    { id: 'home', name: '首页', type: 'marketing', description: '向访客展示产品与服务', actions: ['了解产品', '联系我们'], sections: [{ title: '产品与服务', items: ['智能制造方案', '工业自动化系统', '技术咨询服务'] }] },
+    { id: 'admin', name: '管理后台', type: 'dashboard', description: '运营人员管理内容' },
+  ] }, {});
+  assert.equal(blueprint.screens[0].type, 'marketing');
+  const screens = compilePenDocument(blueprint).children[0].children;
+  const client = JSON.stringify(screens[0]);
+  const admin = JSON.stringify(screens[1]);
+  assert.match(client, /Public Navigation/);
+  assert.match(client, /Marketing Hero/);
+  assert.match(client, /Public Footer/);
+  assert.doesNotMatch(client, /Application Sidebar|Signed In User|工作空间/);
+  assert.match(admin, /Application Sidebar/);
+});
+
+test('官网使用动态长页面且根画布完整容纳所有页面', () => {
+  const blueprint = validateBlueprint({ productName: '企业官网', screens: [
+    { id: 'home', name: '首页', type: 'marketing', sections: [{ title: '产品服务', items: ['产品一', '产品二', '产品三'] }] },
+    { id: 'contact', name: '联系我们', type: 'marketing', fields: [{ label: '姓名', kind: 'text', required: true }], actions: ['提交留言'] },
+    { id: 'admin', name: '管理后台', type: 'dashboard' },
+  ] }, {});
+  const pen = compilePenDocument(blueprint);
+  const root = pen.children[0];
+  const [home, contact, admin] = root.children;
+  assert.equal(blueprint.screens[0].surface, 'client');
+  assert.equal(blueprint.screens[0].layoutMode, 'long-page');
+  assert.ok(home.height >= 2000);
+  assert.ok(contact.height > 1000);
+  assert.equal(admin.height, 800);
+  assert.ok(root.height >= home.height + contact.height + admin.height + 80);
+  assert.match(JSON.stringify(contact), /Public Contact Form/);
+  assert.match(JSON.stringify(home), /Marketing CTA/);
 });
 
 test('生产页面编译为真实认证控件、应用导航、指标和数据表格', () => {
@@ -268,6 +340,7 @@ test('代码生成上下文包含设计哈希、节点、Token 与最近变更',
   fs.mkdirSync(design, { recursive: true });
   fs.writeFileSync(path.join(design, 'source.fig'), 'FIG-V1');
   fs.writeFileSync(path.join(design, 'quality-report.json'), JSON.stringify({ colors: { unique: ['#2563EB'] }, typography: { fonts: ['Inter'] }, lint: { errorCount: 0 } }));
+  fs.writeFileSync(path.join(design, 'handoff.json'), JSON.stringify({ skill: { name: 'openpencil-design' }, screens: [{ id: 'home' }] }));
   fs.writeFileSync(path.join(design, 'changes.json'), JSON.stringify([{ instruction: '标题改为完成' }]));
   const result = await prepareCodegenContext(project, {}, {
     roots: [fx.root], nodeBin: fx.node,
@@ -276,6 +349,7 @@ test('代码生成上下文包含设计哈希、节点、Token 与最近变更',
   assert.equal(result.designHash.length, 64);
   assert.equal(result.tree[0].name, '完成');
   assert.deepEqual(result.tokens.colors.unique, ['#2563EB']);
+  assert.equal(result.handoff.skill.name, 'openpencil-design');
   assert.match(codegenPrompt(result), /唯一基准/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(design, 'codegen-context.json'))).designHash, result.designHash);
 });

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { assessComplexity, authLevelOf } = require('../services/complexity');
+const { assessComplexity, authLevelOf } = require('../modules/planning/complexity');
 
 // 單表備忘錄:1 表 / 0 FK / 1 端點 / 無認證 → 預期 S
 function memoSpec() {

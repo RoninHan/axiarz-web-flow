@@ -4,9 +4,9 @@ const { app } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const project = require('./services/project');
-const settings = require('./services/settings');
-const engine = require('./services/engine');
+const project = require('./modules/workspace/project');
+const settings = require('./infrastructure/settings');
+const engine = require('./modules/codegen/engine');
 
 app.whenReady().then(async () => {
   const orig = settings.readSettings();

@@ -73,6 +73,9 @@ function applyCommand(current, command, meta) {
     assertStageId(command.stageId);
     const id = command.stageId;
     if (next.stages[id] !== 'running') throw new WorkflowError('STAGE_NOT_RUNNING', `階段 ${id} 不在執行中`);
+    if (id === 4 && command.checksPassed !== true) {
+      throw new WorkflowError('QUALITY_GATE_NOT_PASSED', 'AI Coding 尚未通過契約與品質門禁');
+    }
     next.stages[id] = 'review';
     next.activeStage = id;
     if (next.currentJob && next.currentJob.stageId === id) next.currentJob = { ...next.currentJob, status: 'passed', finishedAt: now };
@@ -85,10 +88,21 @@ function applyCommand(current, command, meta) {
     next.activeStage = id;
     if (next.currentJob && next.currentJob.stageId === id) next.currentJob = { ...next.currentJob, status: 'failed', finishedAt: now, error: command.error || '執行失敗' };
     event = { type: 'workflow.stageFailed', stageId: id, error: command.error || '執行失敗', jobId: next.currentJob && next.currentJob.id };
+  } else if (command.type === 'REJECT_STAGE') {
+    assertStageId(command.stageId);
+    const id = command.stageId;
+    if (next.stages[id] !== 'review') throw new WorkflowError('STAGE_NOT_REVIEW', `階段 ${id} 不在確認狀態`);
+    next.stages[id] = 'failed';
+    next.activeStage = id;
+    if (next.currentJob && next.currentJob.stageId === id) next.currentJob = { ...next.currentJob, status: 'failed', finishedAt: now, error: command.error || '品質門禁未通過' };
+    event = { type: 'workflow.stageRejected', stageId: id, error: command.error || '品質門禁未通過', jobId: next.currentJob && next.currentJob.id };
   } else if (command.type === 'CONFIRM_STAGE') {
     assertStageId(command.stageId);
     const id = command.stageId;
     if (next.stages[id] !== 'review') throw new WorkflowError('STAGE_NOT_READY', `階段 ${id} 尚未進入確認狀態`);
+    if (id === 1 && command.checksPassed !== true) throw new WorkflowError('REQUIREMENT_GATE_NOT_PASSED', '需求尚未通过完整度与澄清门禁');
+    if (id === 2 && command.checksPassed !== true) throw new WorkflowError('SPEC_GATE_NOT_PASSED', '规格尚未通过结构、语义与覆盖率门禁');
+    if (id === 6 && command.checksPassed !== true) throw new WorkflowError('REVIEW_GATE_NOT_PASSED', 'AI Review 尚未通過安全與回歸門禁');
     next.stages[id] = 'done';
     next.activeStage = id;
     event = { type: 'workflow.stageConfirmed', stageId: id };

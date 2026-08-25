@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolvePiRuntime, runtimeLabel } = require('../services/pi-runtime');
+const { resolvePiRuntime, runtimeLabel } = require('../modules/ai/pi-runtime');
 
 test('pi 运行时优先使用显式环境变量', () => {
   const runtime = resolvePiRuntime({ env: { TASKFLOW_PI_BIN: '/custom/pi' }, roots: [] });
@@ -28,4 +28,10 @@ test('未提供内置运行时时回退系统 PATH', () => {
   const runtime = resolvePiRuntime({ env: {}, roots: [] });
   assert.equal(runtime.bin, 'pi');
   assert.equal(runtime.source, 'path');
+});
+
+test('开发环境能从 app/resources 找到内置 Pi，不依赖系统 PATH', () => {
+  const runtime = resolvePiRuntime({ env: {} });
+  assert.equal(runtime.source, 'bundled');
+  assert.match(runtime.root, /app\/resources\/pi-runtime$/);
 });

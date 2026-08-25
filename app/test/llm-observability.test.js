@@ -3,7 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { generateSpec, callLLM, setProgressHandler } = require('../services/llm');
+const { generateSpec, generateTests, callLLM, callLLMWithRecovery, setProgressHandler, assertCompleteOutput, settingsForOperation } = require('../modules/ai/llm');
+const { resolveCapabilities, compactText } = require('../modules/ai/model-capabilities');
+
+test('阶段模型路由按操作类型选择独立模型', () => {
+  const settings = { model: 'default', stageModels: { analysis: 'analysis-model', code: 'code-model', test: 'test-model', review: 'review-model' } };
+  assert.equal(settingsForOperation(settings, '规格生成').model, 'analysis-model');
+  assert.equal(settingsForOperation(settings, '前端 CSS').model, 'code-model');
+  assert.equal(settingsForOperation(settings, 'AI Test · 结构化测试生成').model, 'test-model');
+  assert.equal(settingsForOperation(settings, 'AI Review · 安全').model, 'review-model');
+});
 
 function response(content, status = 200) {
   return {
@@ -11,6 +20,13 @@ function response(content, status = 200) {
     status,
     text: async () => content,
     json: async () => ({ choices: [{ message: { content } }], usage: { prompt_tokens: 2, completion_tokens: 3 } }),
+  };
+}
+
+function completion(content, finishReason = 'stop') {
+  return {
+    ok: true, status: 200, text: async () => content,
+    json: async () => ({ choices: [{ message: { content }, finish_reason: finishReason }], usage: { prompt_tokens: 2, completion_tokens: 3 } }),
   };
 }
 
@@ -57,4 +73,108 @@ test('LLM HTTP 错误产生可展示的失败事件', async () => {
     global.fetch = originalFetch;
     setProgressHandler(null);
   }
+});
+
+test('长度截断或只有推理内容时拒绝作为有效生成结果', () => {
+  assert.throws(() => assertCompleteOutput('', 'length', 8191), (error) => error.code === 'LLM_OUTPUT_TRUNCATED' && /全部消耗在推理/.test(error.message));
+  assert.throws(() => assertCompleteOutput('', 'stop', 2048), (error) => error.code === 'LLM_EMPTY_OUTPUT' && /只返回推理內容/.test(error.message));
+  assert.equal(assertCompleteOutput('final answer', 'stop'), 'final answer');
+});
+
+test('代码生成请求显式关闭 DeepSeek thinking 并使用完整输出预算', async () => {
+  const originalFetch = global.fetch;
+  let body;
+  global.fetch = async (_url, options) => {
+    body = JSON.parse(options.body);
+    return response('{"files":{"server.js":"ok"}}');
+  };
+  try {
+    await callLLM({ system: 's', user: 'u' }, { provider: 'deepseek', model: 'm', baseUrl: 'http://llm.test', apiKey: 'secret' }, { operation: 'AI Coding · 后端骨架', codeGeneration: true, responseFormat: 'json' });
+    assert.equal(body.max_tokens, 16384);
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('代码批次可以使用独立输出预算', async () => {
+  const originalFetch = global.fetch;
+  let body;
+  global.fetch = async (_url, options) => {
+    body = JSON.parse(options.body);
+    return response('body{}');
+  };
+  try {
+    await callLLM({ system: 'css', user: 'html' }, { provider: 'deepseek', model: 'm', baseUrl: 'http://llm.test', apiKey: 'secret' }, { operation: 'AI Coding · 前端 CSS', codeGeneration: true, responseFormat: 'text', maxTokens: 7000, timeoutMs: 180000 });
+    assert.equal(body.max_tokens, 7000);
+    assert.equal(body.response_format, undefined);
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('AI Test 结构化生成关闭推理并限制单次输出预算', async () => {
+  const originalFetch = global.fetch;
+  let body;
+  global.fetch = async (_url, options) => {
+    body = JSON.parse(options.body);
+    return response('{"files":{"api.test.js":"const test = require(\\"node:test\\");"}}');
+  };
+  try {
+    const result = await generateTests({ spec: { techStack: { selected: 'custom' }, apiContracts: [] }, files: [] }, { provider: 'deepseek', model: 'deepseek-v4-flash', baseUrl: 'http://llm.test', apiKey: 'secret' }, {});
+    assert.ok(result.files['api.test.js']);
+    assert.equal(body.max_tokens, 12000);
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('截断后自动缩小上下文并重试当前任务', async () => {
+  const originalFetch = global.fetch;
+  const events = [];
+  const bodies = [];
+  let calls = 0;
+  global.fetch = async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    calls++;
+    return calls === 1 ? completion('partial css', 'length') : completion('body{color:red}', 'stop');
+  };
+  setProgressHandler((event) => events.push(event));
+  try {
+    const output = await callLLMWithRecovery({ system: 'CSS', user: 'x'.repeat(50000) }, { provider: 'deepseek', model: 'deepseek-v4-flash', baseUrl: 'http://llm.test', apiKey: 'secret' }, { operation: 'CSS task', codeGeneration: true, maxTokens: 3500 });
+    assert.equal(output, 'body{color:red}');
+    assert.equal(calls, 2);
+    assert.ok(bodies[1].messages[1].content.length <= 30100);
+    assert.ok(events.some((event) => event.type === 'llm_recovery' && event.code === 'LLM_OUTPUT_TRUNCATED'));
+  } finally {
+    global.fetch = originalFetch;
+    setProgressHandler(null);
+  }
+});
+
+test('AbortError 被分类为超时并自动恢复', async () => {
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async () => {
+    calls++;
+    if (calls === 1) { const error = new Error('aborted'); error.name = 'AbortError'; throw error; }
+    return completion('{"files":{"a.js":"ok"}}');
+  };
+  try {
+    const output = await callLLMWithRecovery({ system: 's', user: 'u' }, { provider: 'openai', model: 'm', baseUrl: 'http://llm.test', apiKey: 'secret' }, { operation: 'timeout task', responseFormat: 'json' });
+    assert.match(output, /a\.js/);
+    assert.equal(calls, 2);
+  } finally { global.fetch = originalFetch; }
+});
+
+test('模型能力区分 1M 上下文和建议单次输出', () => {
+  const capability = resolveCapabilities('deepseek', 'deepseek-v4-flash');
+  assert.equal(capability.contextWindow, 1000000);
+  assert.equal(capability.maxOutput, 384000);
+  assert.equal(capability.recommendedOutput, 8000);
+  assert.ok(compactText('x'.repeat(50000), 10000).length < 11000);
 });
