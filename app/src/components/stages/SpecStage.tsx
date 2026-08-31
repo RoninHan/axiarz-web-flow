@@ -1,5 +1,6 @@
 import { usePipeline } from '../../store';
 import { Fragment, useEffect, useState } from 'react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, CircleAlert, CircleX, Plus, X } from 'lucide-react';
 
 const TABS: [string, string][] = [
   ['features', '功能列表'],
@@ -30,7 +31,7 @@ function FeatureTable() {
   };
   return (
     <>
-    <div className="editor-toolbar"><b>功能规格</b><button className="btn small" onClick={addFeature}>＋ 新增功能</button></div>
+    <div className="editor-toolbar"><b>功能规格</b><button className="btn small" onClick={addFeature}><Plus aria-hidden="true" />新增功能</button></div>
     <table>
       <thead><tr><th>ID</th><th>功能</th><th>說明</th><th>優先级</th><th>依赖</th><th>验收标准</th><th /></tr></thead>
       <tbody>
@@ -43,9 +44,9 @@ function FeatureTable() {
             <td><select value={f.priority} onChange={(e) => updateFeature(i, 'priority', e.target.value)}><option>P0</option><option>P1</option></select></td>
             <td><input value={(f.dependsOn || []).join(',')} onChange={(e) => updateFeature(i, 'dependsOn', e.target.value)} placeholder="F-01" /></td>
             <td><input id={`feature-acceptance-${i}`} value={(f.acceptanceCriteria || []).join(',')} onChange={(e) => updateFeature(i, 'acceptanceCriteria', e.target.value)} placeholder="可验证标准" /></td>
-            <td className="row-actions"><button className="icon-btn" onClick={() => moveFeature(i, -1)}>↑</button><button className="icon-btn" onClick={() => moveFeature(i, 1)}>↓</button><button className="icon-btn danger" title="删除" onClick={() => removeFeature(i)}>×</button></td>
+            <td className="row-actions"><button className="icon-btn" aria-label="上移" onClick={() => moveFeature(i, -1)}><ArrowUp aria-hidden="true" /></button><button className="icon-btn" aria-label="下移" onClick={() => moveFeature(i, 1)}><ArrowDown aria-hidden="true" /></button><button className="icon-btn danger" aria-label="删除" title="删除" onClick={() => removeFeature(i)}><X aria-hidden="true" /></button></td>
           </tr>
-          {missing.length > 0 && <tr className="feature-coverage-error"><td /><td colSpan={6}><div><b>{f.id}「{f.name || '未命名功能'}」还缺少：</b>{missing.map((item) => <button key={item} type="button" onClick={() => repairMissing(item, i)}>{item} →</button>)}<span>补齐后点击“重新校验”。</span></div></td></tr>}
+          {missing.length > 0 && <tr className="feature-coverage-error"><td /><td colSpan={6}><div><b>{f.id}「{f.name || '未命名功能'}」还缺少：</b>{missing.map((item) => <button key={item} type="button" onClick={() => repairMissing(item, i)}>{item} <ArrowRight aria-hidden="true" /></button>)}<span>补齐后点击“重新校验”。</span></div></td></tr>}
           </Fragment>
         ); })}
       </tbody>
@@ -57,16 +58,16 @@ function ModelTree() {
   const { models, updateModel, addModel, removeModel, moveModel, addField, removeField } = usePipeline();
   return (
     <div className="models">
-      <div className="editor-toolbar"><b>数据模型</b><button className="btn small" onClick={addModel}>＋ 新增数据表</button></div>
+      <div className="editor-toolbar"><b>数据模型</b><button className="btn small" onClick={addModel}><Plus aria-hidden="true" />新增数据表</button></div>
       {models.map((m, ti) => (
         <div key={`${m.name}-${ti}`} className="model-card">
           <div className="model-head">
             <input className="model-name" value={m.name} onChange={(e) => updateModel(ti, 'name', undefined, e.target.value)} />
             <input className="model-trace" value={(m.featureIds || []).join(',')} onChange={(e) => updateModel(ti, 'featureIds', undefined, e.target.value)} placeholder="关联功能 F-01" />
             <span className="tag">{m.fields.length} 欄位</span>
-            <button className="btn small" onClick={() => addField(ti)}>＋ 字段</button>
-            <button className="icon-btn" onClick={() => moveModel(ti, -1)}>↑</button><button className="icon-btn" onClick={() => moveModel(ti, 1)}>↓</button>
-            <button className="icon-btn danger" onClick={() => removeModel(ti)}>×</button>
+            <button className="btn small" onClick={() => addField(ti)}><Plus aria-hidden="true" />字段</button>
+            <button className="icon-btn" aria-label="上移数据表" onClick={() => moveModel(ti, -1)}><ArrowUp aria-hidden="true" /></button><button className="icon-btn" aria-label="下移数据表" onClick={() => moveModel(ti, 1)}><ArrowDown aria-hidden="true" /></button>
+            <button className="icon-btn danger" aria-label="删除数据表" onClick={() => removeModel(ti)}><X aria-hidden="true" /></button>
           </div>
           <div className="model-fields">
             <div className="fhead"><span>欄位名</span><span>類型</span><span>約束</span><span>外鍵</span><span /></div>
@@ -78,7 +79,7 @@ function ModelTree() {
                     <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
-                <button className="icon-btn danger" onClick={() => removeField(ti, fi)}>×</button>
+                <button className="icon-btn danger" aria-label="删除字段" onClick={() => removeField(ti, fi)}><X aria-hidden="true" /></button>
                 <span className="chips">
                   {['pk', 'nn', 'uq', 'def'].map((c) => (
                     <span
@@ -113,7 +114,7 @@ function ApiTable() {
   const { apis, updateApi, addApi, removeApi, moveApi } = usePipeline();
   return (
     <>
-    <div className="editor-toolbar"><b>API 契约</b><button className="btn small" onClick={addApi}>＋ 新增 API</button></div>
+    <div className="editor-toolbar"><b>API 契约</b><button className="btn small" onClick={addApi}><Plus aria-hidden="true" />新增 API</button></div>
     <table className="api-table">
       <colgroup>
         <col className="api-method-col" />
@@ -132,7 +133,7 @@ function ApiTable() {
             <td><input className="mono" value={a.resp} onChange={(e) => updateApi(i, 'resp', e.target.value)} /></td>
             <td><input value={a.auth} onChange={(e) => updateApi(i, 'auth', e.target.value)} /></td>
             <td><input value={(a.featureIds || []).join(',')} onChange={(e) => updateApi(i, 'featureIds', e.target.value)} placeholder="F-01" /></td>
-            <td className="row-actions"><button className="icon-btn" onClick={() => moveApi(i, -1)}>↑</button><button className="icon-btn" onClick={() => moveApi(i, 1)}>↓</button><button className="icon-btn danger" onClick={() => removeApi(i)}>×</button></td>
+            <td className="row-actions"><button className="icon-btn" aria-label="上移 API" onClick={() => moveApi(i, -1)}><ArrowUp aria-hidden="true" /></button><button className="icon-btn" aria-label="下移 API" onClick={() => moveApi(i, 1)}><ArrowDown aria-hidden="true" /></button><button className="icon-btn danger" aria-label="删除 API" onClick={() => removeApi(i)}><X aria-hidden="true" /></button></td>
           </tr>
         ))}
       </tbody>
@@ -161,7 +162,7 @@ function StackPicker() {
           {[...projectProfile.frameworks, ...projectProfile.languages, ...projectProfile.packageManagers, ...projectProfile.databases, ...projectProfile.testFrameworks].slice(0, 10).map((item) => <span key={item}>{item}</span>)}
           {!projectProfile.frameworks.length && !projectProfile.languages.length && <span>将在生成后自动重新识别</span>}
         </div>
-        <div className="profile-runtimes">{projectProfile.runtimes.filter((runtime) => runtime.available).map((runtime) => <span key={runtime.id}>✓ {runtime.label}</span>)}</div>
+        <div className="profile-runtimes">{projectProfile.runtimes.filter((runtime) => runtime.available).map((runtime) => <span key={runtime.id}><Check aria-hidden="true" />{runtime.label}</span>)}</div>
         {projectProfile.issues.length > 0 && <div className="profile-issues">{projectProfile.issues.join('；')}</div>}
       </section>}
       <div className="stack-options">
@@ -189,13 +190,13 @@ function StackPicker() {
           );
         })}
         <button type="button" className="stack-opt custom-stack-launch" onClick={() => window.dispatchEvent(new Event('taskflow:open-stack-adapters'))}>
-          <div className="custom-stack-icon">＋</div><div><b>自定义技术栈</b><span>组合前端、后端、数据库、认证与工程约束</span></div><span className="support-tag custom">配置器</span>
+          <div className="custom-stack-icon"><Plus aria-hidden="true" /></div><div><b>自定义技术栈</b><span>组合前端、后端、数据库、认证与工程约束</span></div><span className="support-tag custom">配置器</span>
         </button>
       </div>
       {rationale && <div className="stack-note"><b>選擇理由</b><span>{rationale}</span></div>}
       {stackExtra && <div className="stack-note"><b>額外要求</b><span>{stackExtra}</span></div>}
       <div className="muted">“完整适配”使用确定性生成与测试适配器；“Agent 支持”已可选择并纳入规划，Phase 2 接入通用工具循环后执行 AI Coding。</div>
-      <div className={`capability-matrix ${supportMode(selected) === 'agent' ? 'agent' : ''}`}><b>{supportMode(selected) === 'native' ? '原生适配器能力' : '通用 Agent 能力画像'}</b><span>仓库识别 ✓</span><span>技术栈规划 ✓</span><span>{supportMode(selected) === 'native' ? '代码生成 ✓' : '工具循环：Phase 2'}</span><span>{supportMode(selected) === 'native' ? '自动测试 ✓' : '动态测试：Phase 3'}</span><span>安全门禁：Phase 4 ✓</span></div>
+      <div className={`capability-matrix ${supportMode(selected) === 'agent' ? 'agent' : ''}`}><b>{supportMode(selected) === 'native' ? '原生适配器能力' : '通用 Agent 能力画像'}</b><span><Check aria-hidden="true" />仓库识别</span><span><Check aria-hidden="true" />技术栈规划</span><span>{supportMode(selected) === 'native' && <Check aria-hidden="true" />}{supportMode(selected) === 'native' ? '代码生成' : '工具循环：Phase 2'}</span><span>{supportMode(selected) === 'native' && <Check aria-hidden="true" />}{supportMode(selected) === 'native' ? '自动测试' : '动态测试：Phase 3'}</span><span><Check aria-hidden="true" />安全门禁：Phase 4</span></div>
     </div>
   );
 }
@@ -230,7 +231,7 @@ function QualityPanel() {
     <div className={`quality-banner ${specQuality?.gate.ok ? 'pass' : 'warn'}`}><div><b>规格质量分 {specQuality?.score ?? '—'}</b><span>P0 覆盖率 {specQuality?.traceability.p0Coverage ?? 0}%</span></div><small>{specQuality?.gate.ok ? '结构、语义、覆盖率和技术栈能力全部通过。' : '修复所有错误后才能确认规格。'}</small></div>
     <button className="btn" onClick={() => void validateSpec()}>重新校验</button>
     <div className="quality-columns"><section><h3>错误与警告</h3>{[...(specQuality?.errors || []), ...(specQuality?.warnings || [])].map((item) => <div className={`quality-issue ${item.severity}`} key={item.id}><b>{item.code}</b><code>{item.path}</code><span>{item.message}</span></div>)}</section>
-    <section><h3>追踪矩阵</h3><table><thead><tr><th>功能</th><th>优先级</th><th>模型</th><th>API</th><th>权限</th><th>验收</th><th>覆盖</th></tr></thead><tbody>{specQuality?.traceability.rows.map((row) => <tr key={row.featureId}><td>{row.featureId} {row.name}</td><td>{row.priority}</td><td>{row.modelCount}</td><td>{row.apiCount}</td><td>{row.permissionCovered ? '✓' : '✗'}</td><td>{row.acceptanceCount}</td><td>{row.covered ? '✓' : '✗'}</td></tr>)}</tbody></table></section></div>
+    <section><h3>追踪矩阵</h3><table><thead><tr><th>功能</th><th>优先级</th><th>模型</th><th>API</th><th>权限</th><th>验收</th><th>覆盖</th></tr></thead><tbody>{specQuality?.traceability.rows.map((row) => <tr key={row.featureId}><td>{row.featureId} {row.name}</td><td>{row.priority}</td><td>{row.modelCount}</td><td>{row.apiCount}</td><td>{row.permissionCovered ? <Check className="status-icon good" aria-label="已覆盖" /> : <X className="status-icon bad" aria-label="未覆盖" />}</td><td>{row.acceptanceCount}</td><td>{row.covered ? <Check className="status-icon good" aria-label="已覆盖" /> : <X className="status-icon bad" aria-label="未覆盖" />}</td></tr>)}</tbody></table></section></div>
     <details className="json-editor" onToggle={(event) => { if ((event.currentTarget as HTMLDetailsElement).open && !json) setJson(JSON.stringify(collectSpec(), null, 2)); }}><summary>高级：安全编辑规格 JSON</summary><textarea value={json} onChange={(e) => setJson(e.target.value)} spellCheck={false} /><div><button className="btn" onClick={() => setJson(JSON.stringify(collectSpec(), null, 2))}>重置</button><button className="btn primary" onClick={() => void replaceSpecFromJson(json)}>校验并载入</button></div></details>
   </div>;
 }
@@ -262,10 +263,10 @@ export default function SpecStage() {
         ))}
       </div>
       {specQuality && <section className={`spec-gate-summary ${specQuality.gate.ok ? 'pass' : 'fail'}`}>
-        <div className="spec-gate-strip"><b>{specQuality.gate.ok ? '✓ 规格门禁通过' : `✗ ${specQuality.errors.length} 个错误待修复`}</b><span>质量 {specQuality.score} · P0 覆盖 {specQuality.traceability.p0Coverage}%</span></div>
+        <div className="spec-gate-strip"><b>{specQuality.gate.ok ? <><Check aria-hidden="true" />规格门禁通过</> : <><CircleX aria-hidden="true" />{specQuality.errors.length} 个错误待修复</>}</b><span>质量 {specQuality.score} · P0 覆盖 {specQuality.traceability.p0Coverage}%</span></div>
         {!specQuality.gate.ok && <div className="spec-gate-errors" role="alert">
-          {visibleErrors.map((error) => { const destination = issueDestination(error.path, error.code); return <button key={error.id} onClick={() => setSpecTab(destination.tab)}><span className="error-mark">!</span><span><b>{error.message}</b><small>{error.code} · {error.path || '未提供路径'}</small></span><em>前往{destination.label} →</em></button>; })}
-          {specQuality.errors.length > visibleErrors.length && <button className="all-errors" onClick={() => setSpecTab('quality')}><span>另有 {specQuality.errors.length - visibleErrors.length} 个错误</span><em>查看全部 →</em></button>}
+          {visibleErrors.map((error) => { const destination = issueDestination(error.path, error.code); return <button key={error.id} onClick={() => setSpecTab(destination.tab)}><span className="error-mark"><CircleAlert aria-hidden="true" /></span><span><b>{error.message}</b><small>{error.code} · {error.path || '未提供路径'}</small></span><em>前往{destination.label} <ArrowRight aria-hidden="true" /></em></button>; })}
+          {specQuality.errors.length > visibleErrors.length && <button className="all-errors" onClick={() => setSpecTab('quality')}><span>另有 {specQuality.errors.length - visibleErrors.length} 个错误</span><em>查看全部 <ArrowRight aria-hidden="true" /></em></button>}
         </div>}
       </section>}
       {specTab === 'features' && <FeatureTable />}

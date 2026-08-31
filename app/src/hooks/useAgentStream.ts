@@ -102,6 +102,7 @@ export function useAgentStream() {
     tf.onAgentEvent((ev) => {
       const e = ev as AgentEvent;
       if (!e || !e.type) return;
+      if (e.operation === '编辑器 AI 补全') return;
       if (e.type === 'message_update' && e.assistantMessageEvent?.type === 'text_delta' && e.assistantMessageEvent.delta) {
         appendStream(e.assistantMessageEvent.delta);
       } else if (e.type === 'tool_execution_start') {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Box, LoaderCircle, Star, X } from 'lucide-react';
 import { getTaskflow, tfCall } from '../bridge';
 import { usePipeline, pickProjectFolder } from '../store';
 
@@ -34,10 +35,11 @@ export default function StartScreen() {
   return (
     <div id="start" className="start-screen">
       <div className="start-card">
-        <h1>開啟工作區</h1>
-        <p className="start-sub">工作區包含需求、設計、代碼、測試結果與流程狀態，之後可從最近工作區繼續。</p>
+        <Box className="start-cube" aria-hidden="true" />
+        <h1>尚未打开工作区</h1>
+        <p className="start-sub">选择一个项目目录，开始需求、设计、代码与测试流程。</p>
         <button className="btn primary big" onClick={choose}>
-          選擇工作區
+          打开工作区
         </button>
         {projects.length > 0 && (
           <div className="start-recent">
@@ -48,7 +50,7 @@ export default function StartScreen() {
                   <b>{p.name}</b>
                   <small>{p.available ? p.dir : `${p.dir}（路徑不存在）`}</small>
                 </span>
-                <span className="recent-actions">{opening === p.dir && <span className="recent-opening">開啟中…</span>}<button className="recent-icon" title={p.pinned ? '取消收藏' : '收藏'} onClick={(e) => { e.stopPropagation(); void updateRecent(p.dir, p.pinned ? 'unpin' : 'pin'); }}>{p.pinned ? '★' : '☆'}</button><button className="recent-icon danger" title="从历史列表移除" onClick={(e) => { e.stopPropagation(); void updateRecent(p.dir, 'remove'); }}>×</button></span>
+                <span className="recent-actions">{opening === p.dir && <span className="recent-opening"><LoaderCircle className="icon-spin" aria-hidden="true" />開啟中…</span>}<button className="recent-icon" title={p.pinned ? '取消收藏' : '收藏'} onClick={(e) => { e.stopPropagation(); void updateRecent(p.dir, p.pinned ? 'unpin' : 'pin'); }}><Star fill={p.pinned ? 'currentColor' : 'none'} aria-hidden="true" /></button><button className="recent-icon danger" title="从历史列表移除" onClick={(e) => { e.stopPropagation(); void updateRecent(p.dir, 'remove'); }}><X aria-hidden="true" /></button></span>
               </div>
             ))}
           </div>

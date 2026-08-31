@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Check, CircleX, SkipForward, Square, Undo2 } from 'lucide-react';
 import { usePipeline, type ReviewRepairRun } from '../../store';
 
 const SEV: Record<string, string> = { high: '高', mid: '中', low: '低' };
@@ -17,7 +18,7 @@ export default function ReviewStage() {
   return (
     <div className="body review-body">
       <div className={`review-gate ${reviewReport?.gate.ok ? 'pass' : 'fail'}`}>
-        <div><b>{reviewReport?.gate.ok ? '✓ Review 门禁通过' : '✗ Review 门禁未通过'}</b><small>{reviewReport?.gate.issues.join('；') || '所有必需检查均已通过'}</small></div>
+        <div><b>{reviewReport?.gate.ok ? <><Check aria-hidden="true" />Review 门禁通过</> : <><CircleX aria-hidden="true" />Review 门禁未通过</>}</b><small>{reviewReport?.gate.issues.join('；') || '所有必需检查均已通过'}</small></div>
         <span>{reviewReport ? formatDuration(reviewReport.durationMs) : '—'}</span>
       </div>
 
@@ -30,7 +31,7 @@ export default function ReviewStage() {
 
       <div className="review-regression">
         <b>回归验证</b>
-        {Object.entries(reviewReport?.regression.checks || {}).map(([name, ok]) => <span key={name} className={ok ? 'ok' : 'bad'}>{ok ? '✓' : '✗'} {checkName(name)}</span>)}
+        {Object.entries(reviewReport?.regression.checks || {}).map(([name, ok]) => <span key={name} className={ok ? 'ok' : 'bad'}>{ok ? <Check aria-hidden="true" /> : <CircleX aria-hidden="true" />} {checkName(name)}</span>)}
         {reviewReport?.policy && <span className="review-policy">规则集 v{reviewReport.policy.version} · AI 证据门槛 {Math.round(reviewReport.policy.aiConfidenceThreshold * 100)}%</span>}
       </div>
 
@@ -43,7 +44,7 @@ export default function ReviewStage() {
 
       {reviewRepair && !reviewRepair.running && <RepairResult run={reviewRepair} />}
 
-      {visible.length === 0 ? <div className="empty">当前筛选下未发现问题 ✓</div> : visible.map((finding) => {
+      {visible.length === 0 ? <div className="empty icon-message">当前筛选下未发现问题 <Check aria-hidden="true" /></div> : visible.map((finding) => {
         const originalIndex = findings.indexOf(finding);
         return (
           <div key={finding.id || `${finding.file}-${finding.line}-${originalIndex}`} className="finding">
@@ -68,13 +69,19 @@ function RepairResult({ run }: { run: ReviewRepairRun }) {
   return <div className={`repair-result ${tone}`}>
     <div className="repair-result-head">
       <div><b>最近回修：解决 {run.resolved}/{run.total}</b><span>{run.outcome === 'converged' ? '已收敛' : run.outcome === 'partial' ? '部分收敛' : '未收敛'}{typeof run.durationMs === 'number' ? ` · ${formatDuration(run.durationMs)}` : ''}</span></div>
-      <div className="repair-counts"><span className="ok">✓ 解决 {counts.resolved || 0}</span><span>↷ 跳过 {counts.skipped || 0}</span><span className={counts.rolled_back ? 'bad' : ''}>↶ 回滚 {counts.rolled_back || 0}</span><span className={counts.stopped ? 'bad' : ''}>■ 停止 {counts.stopped || 0}</span></div>
+      <div className="repair-counts"><span className="ok"><Check aria-hidden="true" />解决 {counts.resolved || 0}</span><span><SkipForward aria-hidden="true" />跳过 {counts.skipped || 0}</span><span className={counts.rolled_back ? 'bad' : ''}><Undo2 aria-hidden="true" />回滚 {counts.rolled_back || 0}</span><span className={counts.stopped ? 'bad' : ''}><Square aria-hidden="true" />停止 {counts.stopped || 0}</span></div>
     </div>
     {run.limited && <div className="repair-limit">本次计划 {run.plannedBatches} 批，安全上限 {run.maxBatches} 批；超出部分未自动修改，请复查后继续。</div>}
     {!!run.changedFiles?.length && <small>修改文件：{run.changedFiles.join('、')}</small>}
     {!!run.batchResults.length && <details><summary>查看 {run.batchResults.length} 个批次的执行记录</summary><div className="repair-batches">{run.batchResults.map((batch, index) => <div key={batch.id || index} className={`repair-batch ${batch.status}`}><span>{repairStatus(batch.status)}</span><b>{batch.file || '工作区'}</b><small>{batch.category || 'general'} · {batch.issueCount} 项{typeof batch.changedLines === 'number' ? ` · 修改 ${batch.changedLines} 行` : ''}</small>{(batch.reason || batch.error) && <p>{batch.reason || batch.error}</p>}</div>)}</div></details>}
   </div>;
 }
-function repairStatus(status: string) { return ({ resolved: '✓ 已解决', skipped: '↷ 已跳过', rolled_back: '↶ 已回滚', stopped: '■ 已停止' } as Record<string, string>)[status] || status; }
+function repairStatus(status: string) {
+  if (status === 'resolved') return <><Check aria-hidden="true" />已解决</>;
+  if (status === 'skipped') return <><SkipForward aria-hidden="true" />已跳过</>;
+  if (status === 'rolled_back') return <><Undo2 aria-hidden="true" />已回滚</>;
+  if (status === 'stopped') return <><Square aria-hidden="true" />已停止</>;
+  return status;
+}
 function formatDuration(ms: number) { const seconds = Math.round((ms || 0) / 1000); return seconds < 60 ? `${seconds}秒` : `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, '0')}秒`; }
 function checkName(name: string) { return ({ unit: '单元测试', httpContract: 'HTTP 契约', browserE2E: '浏览器 E2E' } as Record<string, string>)[name] || name; }

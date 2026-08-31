@@ -1,19 +1,31 @@
-const DEFAULT = { contextWindow: 128000, maxOutput: 16384, recommendedOutput: 8192, supportsJsonMode: true, supportsThinkingToggle: false };
+const DEFAULT = { contextWindow: 128000, maxOutput: 16384, recommendedOutput: 8192, supportsJsonMode: true, supportsThinkingToggle: false, supportsVision: false, supportsTools: false };
 
 const PROVIDERS = {
-  openai: { ...DEFAULT, contextWindow: 128000, recommendedOutput: 12000 },
-  deepseek: { ...DEFAULT, contextWindow: 128000, maxOutput: 32768, recommendedOutput: 12000, supportsThinkingToggle: true },
+  openai: { ...DEFAULT, contextWindow: 128000, recommendedOutput: 12000, supportsVision: true, supportsTools: true },
+  deepseek: { ...DEFAULT, contextWindow: 128000, maxOutput: 32768, recommendedOutput: 12000, supportsThinkingToggle: true, supportsTools: true },
   glm: { ...DEFAULT, contextWindow: 128000, recommendedOutput: 8000 },
   kimi: { ...DEFAULT, contextWindow: 128000, recommendedOutput: 8000 },
-  anthropic: { ...DEFAULT, contextWindow: 200000, maxOutput: 32000, recommendedOutput: 12000, supportsJsonMode: false },
+  mimo: { ...DEFAULT, contextWindow: 1000000, maxOutput: 131072, recommendedOutput: 12000, supportsThinkingToggle: true, supportsTools: true },
+  anthropic: { ...DEFAULT, contextWindow: 200000, maxOutput: 32000, recommendedOutput: 12000, supportsJsonMode: false, supportsVision: true, supportsTools: true },
 };
 
 function resolveCapabilities(provider, model) {
-  const base = { ...(PROVIDERS[String(provider || '').toLowerCase()] || DEFAULT) };
+  const providerName = String(provider || '').toLowerCase();
+  const base = { ...(PROVIDERS[providerName] || DEFAULT) };
   const name = String(model || '').toLowerCase();
   // 1M 是上下文容量，不等于建议单次输出量；仍使用保守的工程生成预算。
   if (name.includes('deepseek-v4')) Object.assign(base, { contextWindow: 1000000, maxOutput: 384000, recommendedOutput: 12000, supportsThinkingToggle: true });
   if (name.includes('flash')) base.recommendedOutput = Math.min(base.recommendedOutput, 8000);
+  if (providerName === 'deepseek' && /(?:^|[-_.])vision(?:[-_.]|$)|(?:^|[-_.])vl(?:[-_.]|$)/i.test(name)) base.supportsVision = true;
+  if (providerName === 'mimo') {
+    // mimo-v2.5 是原生多模态模型；mimo-v2.5-pro 当前仅支持文本输入。
+    base.supportsVision = name === 'mimo-v2.5';
+    if (name === 'mimo-v2.5-pro') base.recommendedOutput = 16000;
+  }
+  if (['glm', 'kimi'].includes(providerName)) {
+    base.supportsVision = /vision|\bvl\b|4v|k1\.5|k2\.5/i.test(name);
+    base.supportsTools = /tool|agent|glm-4|kimi-k2/i.test(name);
+  }
   return base;
 }
 

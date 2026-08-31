@@ -11,6 +11,7 @@ export interface WorkflowSnapshot {
 export type WorkflowCommand =
   | { type: 'BEGIN_STAGE'; stageId: number; rerun?: boolean }
   | { type: 'STAGE_READY'; stageId: number; checksPassed?: boolean }
+  | { type: 'COMPLETE_TEST_STAGE'; stageId: 5; checksPassed: boolean }
   | { type: 'FAIL_STAGE'; stageId: number; error?: string }
   | { type: 'REJECT_STAGE'; stageId: number; error?: string }
   | { type: 'CONFIRM_STAGE'; stageId: number; checksPassed?: boolean }
@@ -28,6 +29,9 @@ export interface TaskflowBridge {
   getProjectIndexInfo: (dir: string) => Promise<{ files: number; truncated: boolean; durationMs: number; cached: boolean }>;
   getProjectProfile: (dir: string) => Promise<ProjectProfile>;
   readFile: (dir: string, rel: string) => Promise<string>;
+  writeFile: (dir: string, rel: string, content: string) => Promise<{ path: string; bytes: number }>;
+  getInlineCompletion: (dir: string, rel: string, before: string, after: string, language: string) => Promise<{ text: string }>;
+  askAgent: (dir: string, payload: { mode: 'plan' | 'ask'; message: string; context?: string; history?: Array<{ role: 'user' | 'assistant'; content: string }> }) => Promise<{ text: string; model: string }>;
   readSpec: (dir: string) => Promise<unknown>;
   readRequirement: (dir: string) => Promise<unknown>;
   saveRequirement: (dir: string, requirement: unknown) => Promise<unknown>;
@@ -81,8 +85,10 @@ export interface TaskflowBridge {
   onAgentEvent: (cb: (ev: unknown) => void) => void;
   onJobEvent: (cb: (job: Record<string, unknown>) => void) => void;
   onOpenSettings: (cb: () => void) => void;
-  onOpenTool: (cb: (tool: 'prompts' | 'insights' | 'templates' | 'adapters') => void) => void;
+  onOpenTool: (cb: (tool: 'prompts' | 'templates' | 'adapters') => void) => void;
+  onMenuCommand: (cb: (command: string) => void) => void;
   getSettings: () => Promise<Record<string, unknown>>;
+  getProviderApiKey: (provider: string) => Promise<{ apiKey: string }>;
   setSettings: (s: Record<string, unknown>) => Promise<void>;
   testSettings: (s: Record<string, unknown>) => Promise<{ ok: boolean; durationMs: number; model: string; output?: string; error?: string }>;
   openDemo: () => Promise<void>;
@@ -97,8 +103,10 @@ export interface TaskflowBridge {
   rollbackVersion: (dir: string, id: string) => Promise<{ ok: boolean; type: string }>;
   getTrends: (dir: string) => Promise<{ contract: Array<Record<string, unknown>>; e2e: Array<Record<string, unknown>>; review: Array<Record<string, unknown>>; llm: Array<Record<string, unknown>> }>;
   getGitSummary: (dir: string) => Promise<{ available: boolean; branch: string | null; head: string | null; files: Array<{ code: string; path: string; staged: boolean; working: boolean; untracked: boolean }>; staged: number; working: number; untracked: number }>;
+  initializeGit: (dir: string, branch?: string) => Promise<{ initialized: boolean; available: boolean; branch: string | null; head: string | null; files: Array<{ code: string; path: string; staged: boolean; working: boolean; untracked: boolean }>; staged: number; working: number; untracked: number }>;
   getGitDiff: (dir: string, rel: string, staged: boolean) => Promise<{ content: string; truncated: boolean }>;
   createGitCheckpoint: (dir: string) => Promise<{ id: string; path: string; files: number; patchBytes: number }>;
+  mutateGit: (dir: string, action: 'stage' | 'unstage' | 'stage-all' | 'unstage-all' | 'commit', rel?: string, message?: string) => Promise<{ available: boolean; branch: string | null; head: string | null; files: Array<{ code: string; path: string; staged: boolean; working: boolean; untracked: boolean }>; staged: number; working: number; untracked: number }>;
   getDelivery: (dir: string) => Promise<{ policy: Record<string, unknown>; evaluation: { ok: boolean; checks: Array<{ id: string; label: string; ok: boolean; detail: string }> } }>;
   setQualityPolicy: (dir: string, id: 'fast' | 'balanced' | 'strict') => Promise<{ policy: Record<string, unknown>; evaluation: { ok: boolean; checks: Array<{ id: string; label: string; ok: boolean; detail: string }> } }>;
   previewCI: (dir: string) => Promise<{ path: string; content: string; sha256: string; policy: Record<string, unknown> }>;
@@ -119,6 +127,14 @@ export interface TaskflowBridge {
   listExtensions: () => Promise<ExtensionManifest[]>;
   registerExtension: (manifest: ExtensionManifest) => Promise<ExtensionManifest>;
   removeExtension: (id: string) => Promise<{ removed: boolean }>;
+  listMarketplaceExtensions: () => Promise<MarketplaceExtension[]>;
+  searchMarketplaceExtensions: (options: { query: string; offset: number; size: number }) => Promise<{ entries: MarketplaceExtension[]; offset: number; total: number }>;
+  getMarketplaceExtension: (options: { namespace: string; name: string; version?: string }) => Promise<MarketplaceExtension>;
+  installMarketplaceExtension: (options: { namespace: string; name: string; version?: string }) => Promise<MarketplaceExtension>;
+  removeMarketplaceExtension: (options: { namespace: string; name: string }) => Promise<{ removed: boolean }>;
+  setMarketplaceExtensionEnabled: (options: { namespace: string; name: string; enabled: boolean }) => Promise<MarketplaceExtension>;
+  getExtensionRuntimeCatalog: () => Promise<{ themes: Array<{ extensionId: string; id: string; label: string; uiTheme: string; content: string }>; languages: Array<{ extensionId: string; id: string; aliases: string[]; extensions: string[] }>; snippets: Array<{ extensionId: string; language: string; content: string }> }>;
+  installExtensionFromFile: () => Promise<{ canceled: boolean; manifest?: ExtensionManifest }>;
   getHealth: (dir: string) => Promise<{ checkedAt: string; status: 'healthy' | 'degraded' | 'unhealthy'; runtime: Record<string, string>; checks: Array<{ id: string; label: string; ok: boolean; detail: string; required: boolean }> }>;
   previewRetention: (dir: string, policy: RetentionPolicy) => Promise<RetentionPreview>;
   applyRetention: (dir: string, policy: RetentionPolicy, token: string) => Promise<{ moved: number; bytes: number; runId: string | null }>;
@@ -130,6 +146,14 @@ export interface RetentionPolicy { days: number; categories: Array<'llm' | 'test
 export interface RetentionPreview { policy: RetentionPolicy; items: Array<{ category: string; label: string; path: string; bytes: number; mtimeMs: number }>; totalBytes: number; token: string; recoverable: boolean; }
 
 export interface ExtensionManifest { taskflowExtension: 1; id: string; name: string; version: string; description: string; capabilities: Array<'read:spec' | 'read:reports' | 'write:artifacts'>; }
+export interface MarketplaceExtension {
+  kind: 'open-vsx'; id: string; namespace: string; name: string; displayName: string; version: string; description: string;
+  verified: boolean; deprecated: boolean; downloadCount: number; averageRating: number; reviewCount: number; timestamp: string;
+  categories: string[]; tags: string[]; license: string; homepage: string; repository: string; iconUrl: string;
+  installedAt?: string; enabled?: boolean; packageSha256?: string; packageBytes?: number; readme?: string; changelog?: string;
+  contributions?: { themes: number; iconThemes: number; languages: number; grammars: number; snippets: number; commands: number; declarative: number; requiresRuntime: boolean };
+  runtimeStatus?: 'declarative-active' | 'api-compatibility-required';
+}
 
 export interface StackAdapter {
   id: string;

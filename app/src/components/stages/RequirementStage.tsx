@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Ellipsis } from 'lucide-react';
 import { usePipeline, type RequirementAsset } from '../../store';
 import { EXAMPLES } from '../../mock-data';
 
@@ -76,7 +77,7 @@ export default function RequirementStage() {
         <button className="btn" onClick={() => void clarifyRequirement()}>AI 检查与澄清</button>
         <button className="btn primary" disabled={!requirementAnalysis?.gate.ok} onClick={() => void reanalyze()}>确认并生成规格</button>
         <details className="requirement-more">
-          <summary className="btn" aria-label="更多需求操作">•••</summary>
+          <summary className="btn icon-only" aria-label="更多需求操作"><Ellipsis aria-hidden="true" /></summary>
           <div className="requirement-menu">
             <button onClick={() => void clarifyRequirement()}><b>重新检查</b><span>保留内容并重新运行 AI 澄清</span></button>
             <button disabled={!requirement.clarifications.length} onClick={(event) => { void clearClarifications(); (event.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open'); }}><b>清空澄清</b><span>保留需求，仅清除问题与回答状态</span></button>

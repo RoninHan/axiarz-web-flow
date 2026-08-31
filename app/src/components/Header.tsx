@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { Check, LayoutGrid, LoaderCircle, PanelRightClose, PanelRightOpen, Plus, Star } from 'lucide-react';
 import { getTaskflow, tfCall } from '../bridge';
 import { pickProjectFolder, usePipeline } from '../store';
 
-export default function Header() {
-  const { currentProject, projects, stages, previewing, togglePreview, usage, openProject, loadWorkspaces, showToast } = usePipeline();
+export default function Header({ locationLabel = '主页' }: { locationLabel?: string }) {
+  const { currentProject, projects, stages, previewing, togglePreview, openProject, loadWorkspaces, showToast } = usePipeline();
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
@@ -53,34 +54,30 @@ export default function Header() {
   };
   return (
     <header className="app-header">
-      {currentProject && (
-        <div className="proj-info">
-          <div className="workspace-switcher" ref={switcherRef}>
-            <button className="workspace-trigger" aria-haspopup="menu" aria-expanded={workspaceOpen} onClick={() => setWorkspaceOpen((open) => !open)}>
-              <span><b>{name}</b><small>{currentProject}</small></span><span className="workspace-chevron">⌄</span>
-            </button>
-            {workspaceOpen && <div className="workspace-menu" role="menu">
-              <div className="workspace-list">
-                {projects.length === 0 && <div className="workspace-empty">暂无历史工作区</div>}
-                {projects.map((project) => <button key={project.dir} role="menuitem" className={`workspace-option ${project.dir === currentProject ? 'current' : ''}`} disabled={!project.available || switching !== null} onClick={() => void switchWorkspace(project.dir)}>
-                  <span className="workspace-status">{project.dir === currentProject ? '✓' : project.pinned ? '★' : ''}</span>
-                  <span><b>{project.name}</b><small>{project.available ? project.dir : `${project.dir}（路径不存在）`}</small></span>
-                  {switching === project.dir && <em>打开中…</em>}
-                </button>)}
-              </div>
-              <button className="workspace-choose" role="menuitem" disabled={switching !== null} onClick={() => void chooseWorkspace()}>＋ 打开其他工作区…</button>
-            </div>}
-          </div>
-          {usage && usage.calls > 0 && (
-            <span className="usage" title="本專案 LLM token 用量">
-              ⚡ {(((usage.promptTokens + usage.completionTokens) / 1000)).toFixed(1)}k tokens · {usage.calls} 次
-            </span>
-          )}
-          <button className="btn small" onClick={togglePreview}>
-            {previewing ? '停止預覽' : '預覽'}
+      <div className="topbar-brand">
+        <LayoutGrid className="app-grid-icon" aria-hidden="true" />
+        <span className="topbar-wordmark">TaskFlow IDE</span>
+        <span className="topbar-divider">—</span>
+        <div className="workspace-switcher" ref={switcherRef}>
+          <button className="topbar-location" aria-haspopup="menu" aria-expanded={workspaceOpen} onClick={() => setWorkspaceOpen((open) => !open)}>
+            {locationLabel}
           </button>
+          {workspaceOpen && <div className="workspace-menu" role="menu">
+            <div className="workspace-list">
+              {projects.length === 0 && <div className="workspace-empty">暂无历史工作区</div>}
+              {projects.map((project) => <button key={project.dir} role="menuitem" className={`workspace-option ${project.dir === currentProject ? 'current' : ''}`} disabled={!project.available || switching !== null} onClick={() => void switchWorkspace(project.dir)}>
+                <span className="workspace-status">{project.dir === currentProject ? <Check aria-hidden="true" /> : project.pinned ? <Star aria-hidden="true" /> : null}</span>
+                <span><b>{project.name}</b><small>{project.available ? project.dir : `${project.dir}（路径不存在）`}</small></span>
+                {switching === project.dir && <em><LoaderCircle className="icon-spin" aria-hidden="true" />打开中…</em>}
+              </button>)}
+            </div>
+            <button className="workspace-choose" role="menuitem" disabled={switching !== null} onClick={() => void chooseWorkspace()}><Plus aria-hidden="true" />打开其他工作区…</button>
+          </div>}
         </div>
-      )}
+      </div>
+      <button className={`window-layout-toggle ${previewing ? 'active' : ''}`} aria-label={previewing ? '停止预览' : '切换预览'} title={name || '切换布局'} onClick={togglePreview}>
+        {previewing ? <PanelRightClose aria-hidden="true" /> : <PanelRightOpen aria-hidden="true" />}
+      </button>
     </header>
   );
 }

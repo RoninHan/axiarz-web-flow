@@ -2,8 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { runCommand } = require('../../infrastructure/runner');
-const { callLLM, extractJSON, savePrompt } = require('../ai/llm');
+const { callLLM, callLLMWithRecovery, extractJSON, savePrompt } = require('../ai/llm');
 const { loadBuiltinSkill, skillPrompt } = require('../../packages/application/skill-registry');
+const { generateWithDesignAgent } = require('./openpencil-agent');
 
 const OPENPENCIL_SKILL = 'openpencil-design';
 
@@ -34,7 +35,7 @@ function resolveRuntime(options = {}) {
     const runner = path.join(root, 'openpencil-runner.cjs');
     if (!fs.existsSync(cli) || !fs.existsSync(runner)) continue;
     const node = nodeCandidates.find((candidate) => fs.existsSync(candidate));
-    if (node) return { node, cli, runner, version: '0.14.0', source: options.resourcesPath && root.startsWith(options.resourcesPath) ? 'bundled' : 'development' };
+    if (node) return { root, node, cli, runner, version: '0.14.0', source: options.resourcesPath && root.startsWith(options.resourcesPath) ? 'bundled' : 'development' };
   }
   return null;
 }
@@ -144,64 +145,116 @@ async function importPreview(projectDir, context = {}, options = {}) {
   return { path: '.taskflow/design/source.fig', bytes: fs.statSync(output).size, manifest };
 }
 
-const DESIGN_SYSTEM = `你是资深 SaaS 产品设计师。根据产品规格规划可直接进入研发的桌面 Web 应用，只输出 JSON：
-{"productName":"产品名","theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","surface":"client|admin","layoutMode":"long-page|viewport|content","type":"marketing|auth|dashboard|list|form|detail","description":"页面目标","fields":[{"label":"字段名","kind":"text|email|password|select|textarea","placeholder":"提示","required":true}],"actions":["主要操作","次要操作"],"columns":["列表列名"],"stats":[{"label":"指标名","value":"示例值"}],"sections":[{"title":"区块标题","items":["真实内容或数据示例"]}]}]}。
-生产要求：覆盖主要角色和关键任务；2–6 个页面；官网、企业官网或其他访客可见页面使用 marketing，必须包含公开导航、Hero、产品/服务内容和转化入口，禁止使用后台侧栏；后台管理使用 dashboard/list/form/detail。若需求同时包含官网与 CMS/后台，必须分别规划客户端页面和管理端页面，不得合并为同一个 dashboard。认证页必须有账号、密码、提交动作和辅助入口；列表页必须有搜索/筛选、创建动作、4–7 列和数据示例；表单页必须有真实字段、必填态、取消/提交动作；仪表盘必须有 3–4 个指标和业务数据区；详情页必须有状态、元数据和主要操作。使用真实业务文案，不得把“输入框/按钮/表格”等控件描述当作最终界面内容。颜色必须为 #RRGGBB；不要输出 HTML、CSS、JavaScript 或 Markdown。`;
+const PRODUCT_TYPES = 'marketing|saas|ecommerce|content|community|tool|mobile|analytics|service|custom';
+const PLATFORMS = 'responsive-web|desktop-web|mobile-web|native-mobile';
+const SCREEN_TYPES = 'marketing|auth|dashboard|list|form|detail|catalog|product|cart|checkout|feed|article|profile|workspace|editor|canvas|media|map|onboarding|settings|search|custom';
 
-const DESIGN_OUTLINE_SYSTEM = `你是资深 SaaS 产品设计师。只规划页面目录，不展开控件。只输出 JSON：
-{"productName":"产品名","theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","surface":"client|admin","layoutMode":"long-page|viewport|content","type":"marketing|auth|dashboard|list|form|detail","description":"页面目标"}]}。
-要求：覆盖关键用户任务，2–6 个页面；官网、企业官网、产品官网等访客端首页及内容页必须使用 marketing，不能使用 dashboard；只有 CMS、运营管理或内部工作台才使用后台类型。若同时要求官网与后台，必须同时规划独立的客户端 marketing 页面和管理端页面。字段必须简短；颜色必须为 #RRGGBB；禁止输出 Markdown。`;
+const DESIGN_SYSTEM = `你是资深产品、交互与视觉设计师。根据产品规格规划可直接进入研发的生产级数字产品，不得预设它是 SaaS、后台或桌面 Web。只输出 JSON：
+{"productName":"产品名","productType":"${PRODUCT_TYPES}","platform":"${PLATFORMS}","designDirection":{"tone":"视觉气质","density":"compact|comfortable|immersive","navigation":"public|topbar|sidebar|bottom-tabs|canvas|none","composition":"editorial|geometric|organic|technical|minimal","visualHook":"可见的品牌记忆点"},"theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","surface":"public|app|admin|mobile","layoutMode":"long-page|viewport|content|immersive","type":"${SCREEN_TYPES}","description":"用户目标","fields":[{"label":"字段名","kind":"text|email|password|number|date|search|select|textarea|toggle|radio|file","placeholder":"提示","required":true}],"actions":["主要操作","次要操作"],"columns":["列表列名"],"stats":[{"label":"指标名","value":"示例值"}],"sections":[{"title":"区块标题","eyebrow":"短标签","description":"区块作用与叙事","pattern":"editorial|split|bento|timeline|metrics|cards|contact","items":["真实内容或数据示例"]}]}]}。
+生产要求：先从规格识别产品类型、终端、受众、关键旅程与内容密度，再选择信息架构和视觉方向；页面数量由 P0 用户旅程决定，通常 2–12 个。营销站、电商、内容社区、桌面工具、移动产品、数据产品和企业后台必须使用各自合适的导航与页面结构，不得统一套用后台侧栏、指标卡或表格。使用真实业务文案、字段、状态与示例数据；颜色必须为 #RRGGBB；不要输出 HTML、CSS、JavaScript 或 Markdown。`;
 
-const DESIGN_SCREEN_SYSTEM = `你是资深 SaaS 产品设计师。只展开指定的一个页面，只输出 JSON：
-{"id":"英文短ID","name":"中文页面名","surface":"client|admin","layoutMode":"long-page|viewport|content","type":"marketing|auth|dashboard|list|form|detail","description":"页面目标","fields":[{"label":"字段名","kind":"text|email|password|select|textarea","placeholder":"提示","required":true}],"actions":["主要操作","次要操作"],"columns":["列表列名"],"stats":[{"label":"指标名","value":"示例值"}],"sections":[{"title":"区块标题","items":["真实内容或数据示例"]}]}。
-要求：只生成给定页面，不增加其他页面；marketing 页包含公开导航、Hero、产品/服务内容、信任信息和 CTA，不出现工作空间侧栏、工单表格或管理员信息；认证页包含账号密码与提交动作；列表页包含 4–7 列；仪表盘包含 3–4 个指标；内容必须是真实业务文案；禁止输出 Markdown。`;
+const DESIGN_OUTLINE_SYSTEM = `你是资深产品与体验设计师。先识别产品画像，再规划页面目录，不展开控件，不得默认产品是 SaaS。只输出 JSON：
+{"productName":"产品名","productType":"${PRODUCT_TYPES}","platform":"${PLATFORMS}","designDirection":{"tone":"视觉气质","density":"compact|comfortable|immersive","navigation":"public|topbar|sidebar|bottom-tabs|canvas|none","composition":"editorial|geometric|organic|technical|minimal","visualHook":"可见的品牌记忆点"},"theme":{"primary":"#RRGGBB","accent":"#RRGGBB","background":"#RRGGBB"},"screens":[{"id":"英文短ID","name":"中文页面名","surface":"public|app|admin|mobile","layoutMode":"long-page|viewport|content|immersive","type":"${SCREEN_TYPES}","description":"用户目标"}]}。
+要求：从规格判断产品类型和平台；覆盖所有 P0 用户旅程，通常规划 2–12 个必要页面；营销站使用公开信息架构，电商覆盖发现到结算，内容产品覆盖浏览与创作，工具产品突出工作区，移动产品使用移动导航，只有真实的管理后台才使用 sidebar/dashboard。多端产品必须拆分 surface。字段简短；颜色必须为 #RRGGBB；禁止输出 Markdown。`;
+
+const DESIGN_SCREEN_SYSTEM = `你是资深产品、交互与视觉设计师。按照已识别的产品画像，只展开指定页面，只输出 JSON：
+{"id":"英文短ID","name":"中文页面名","surface":"public|app|admin|mobile","layoutMode":"long-page|viewport|content|immersive","type":"${SCREEN_TYPES}","description":"用户目标","fields":[{"label":"字段名","kind":"text|email|password|number|date|search|select|textarea|toggle|radio|file","placeholder":"提示","required":true}],"actions":["主要操作","次要操作"],"columns":["列表列名"],"stats":[{"label":"指标名","value":"示例值"}],"sections":[{"title":"区块标题","eyebrow":"短标签","description":"区块作用与叙事","pattern":"editorial|split|bento|timeline|metrics|cards|contact","items":["真实内容或数据示例"]}]}。
+要求：只生成给定页面；结构必须匹配 productType、platform、surface、designDirection 和用户旅程。不要为了填充页面虚构后台指标、工单、管理员或企业话术。内容必须是可交付的真实业务文案，并包含必要的加载、空、错误和完成状态线索；禁止输出 Markdown。`;
 
 async function planBlueprintIncrementally(spec, settings, context = {}, options = {}) {
-  const invoke = options.callLLM || callLLM;
+  const invoke = options.callLLM || callLLMWithRecovery;
   const skill = resolveDesignSkill(options);
   const outlineSystem = DESIGN_OUTLINE_SYSTEM + skillPrompt(skill);
   const screenSystem = DESIGN_SCREEN_SYSTEM + skillPrompt(skill);
   const specText = JSON.stringify(spec, null, 2).slice(0, 20000);
-  const outlineText = await invoke({ system: outlineSystem, user: `spec.json:\n${specText}` }, settings, { ...context, operation: 'OpenPencil 页面目录', responseFormat: 'json', maxTokens: 3000 });
+  const outlineText = await invoke({ system: outlineSystem, user: `spec.json:\n${specText}` }, settings, { ...context, operation: 'OpenPencil 页面目录', responseFormat: 'json', maxTokens: 3000, maxAttempts: 3 });
   const outline = extractJSON(outlineText);
   const summaries = (Array.isArray(outline?.screens) ? outline.screens : []).slice(0, 6);
   if (!summaries.length) throw new Error('OpenPencil 页面目录没有有效页面');
   const screens = [];
-  // 限制为每批两个请求，兼顾速度与模型服务的并发稳定性。
-  for (let index = 0; index < summaries.length; index += 2) {
-    const batch = summaries.slice(index, index + 2);
-    const generated = await Promise.all(batch.map(async (screen) => {
-      const user = `产品：${outline.productName || spec?.name || 'AI 产品'}\n页面摘要：${JSON.stringify(screen)}\n相关规格：${specText}`;
-      const text = await invoke({ system: screenSystem, user }, settings, { ...context, operation: `OpenPencil 页面设计 · ${screen.name || screen.id}`, responseFormat: 'json', maxTokens: 3500 });
-      return { ...screen, ...extractJSON(text), id: screen.id, name: screen.name, type: screen.type };
-    }));
-    screens.push(...generated);
+  // 部分 OpenAI 兼容端点会拒绝同进程并发长连接；页面目录较小，串行展开更稳定。
+  for (const screen of summaries) {
+    const profile = { productType: outline.productType, platform: outline.platform, designDirection: outline.designDirection, theme: outline.theme };
+    const user = `产品：${outline.productName || spec?.name || '数字产品'}\n产品画像：${JSON.stringify(profile)}\n页面摘要：${JSON.stringify(screen)}\n相关规格：${specText}`;
+    const text = await invoke({ system: screenSystem, user }, settings, { ...context, operation: `OpenPencil 页面设计 · ${screen.name || screen.id}`, responseFormat: 'json', maxTokens: 3500, maxAttempts: 3 });
+    screens.push({ ...screen, ...extractJSON(text), id: screen.id, name: screen.name, type: screen.type });
   }
-  return { productName: outline.productName, theme: outline.theme, screens };
+  return { productName: outline.productName, productType: outline.productType, platform: outline.platform, designDirection: outline.designDirection, theme: outline.theme, screens };
 }
 
 function buildDesignHandoff(blueprint, skill) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     skill: skillIdentity(skill),
     productName: blueprint.productName,
+    productType: blueprint.productType,
+    platform: blueprint.platform,
+    designDirection: blueprint.designDirection,
     tokens: blueprint.theme,
+    artifacts: {
+      design: '.taskflow/design/source.fig',
+      jsx: '.taskflow/design/source.jsx',
+      previews: '.taskflow/design/previews',
+      agentReport: '.taskflow/design/agent-report.json',
+      qualityReport: '.taskflow/design/quality-report.json',
+    },
     surfaces: [...new Set(blueprint.screens.map((screen) => screen.surface))],
     screens: blueprint.screens.map((screen) => ({
       id: screen.id, name: screen.name, surface: screen.surface, type: screen.type, layoutMode: screen.layoutMode,
       purpose: screen.description, fields: screen.fields, actions: screen.actions, columns: screen.columns,
-      responsive: screen.layoutMode === 'long-page' ? '桌面内容宽度自适应；窄屏改为单列并折叠公开导航' : '桌面优先；窄屏侧栏折叠、数据区允许横向滚动',
+      sections: screen.sections.map(({ title, eyebrow, description, pattern }) => ({ title, eyebrow, description, pattern })),
+      responsive: screen.surface === 'mobile' || ['mobile-web', 'native-mobile'].includes(blueprint.platform) ? '移动端安全区布局；主要操作可单手触达' : screen.layoutMode === 'long-page' ? '内容宽度自适应；窄屏改为单列并折叠公开导航' : screen.layoutMode === 'immersive' ? '保持核心工作区优先；面板可折叠，避免压缩主画布' : '按产品画像响应式重排；不强制使用后台侧栏',
       states: ['loading', 'empty', 'error', 'ready'],
     })),
     implementationRules: [
       '视觉结构、文案与 Token 以 source.fig 和本文件为准',
       '业务行为、权限和接口以 spec.json 与 API 契约为准',
       '实现 loading、empty、error、ready 四类状态',
-      '不得将客户端官网实现为后台 dashboard',
+      '严格遵循 productType、platform、surface 与 designDirection，不得统一套用 SaaS 后台模板',
     ],
-    qualityGates: ['OpenPencil 可解析节点树', 'lint errorCount = 0', '预览根节点尺寸有效', '所有 P0 用户旅程有对应页面'],
+    qualityGates: ['OpenPencil 可解析节点树', 'lint errorCount = 0', '预览根节点尺寸有效', '所有 P0 用户旅程有对应页面', '无 critical/major 重叠或溢出', '有效文字节点与 CJK 字体可见', '无连续重复区块版式', '无通用占位文案与文字裁切风险', '支持视觉输入时逐页视觉复验达到 82 分'],
   };
+}
+
+function analyzeBlueprintVisualQuality(blueprint) {
+  const findings = [];
+  const placeholder = /了解相关能力|可以为客户带来|核心能力|应用场景|客户价值|示例内容|Lorem ipsum/i;
+  for (const screen of blueprint?.screens || []) {
+    const patterns = (screen.sections || []).map((section) => section.pattern).filter(Boolean);
+    for (let index = 2; index < patterns.length; index += 1) {
+      if (patterns[index] === patterns[index - 1] && patterns[index] === patterns[index - 2]) findings.push({ severity: 'error', ruleId: 'repeated-section-pattern', screen: screen.id, message: `页面“${screen.name}”连续使用三次 ${patterns[index]} 版式` });
+    }
+    for (const section of screen.sections || []) {
+      if (placeholder.test(`${section.title} ${section.description} ${section.items.join(' ')}`)) findings.push({ severity: 'warning', ruleId: 'placeholder-copy', screen: screen.id, message: `区块“${section.title}”仍包含通用占位文案` });
+      for (const item of section.items) if (Array.from(item).length > 72) findings.push({ severity: 'warning', ruleId: 'dense-card-copy', screen: screen.id, message: `“${item.slice(0, 30)}…”不应作为单个卡片标题` });
+    }
+  }
+  if (!blueprint?.designDirection?.visualHook || /简洁|现代|结构化品牌叙事/.test(blueprint.designDirection.visualHook)) findings.push({ severity: 'warning', ruleId: 'weak-visual-hook', message: '视觉记忆点不够具体' });
+  return {
+    findings,
+    errorCount: findings.filter((item) => item.severity === 'error').length,
+    warningCount: findings.filter((item) => item.severity === 'warning').length,
+  };
+}
+
+function normalizeBlueprintVisualPatterns(blueprint) {
+  const alternatives = ['editorial', 'split', 'bento', 'timeline', 'metrics'];
+  const corrections = [];
+  const screens = (blueprint.screens || []).map((screen) => {
+    const sections = (screen.sections || []).map((section) => ({ ...section }));
+    for (let index = 2; index < sections.length; index += 1) {
+      const repeated = sections[index].pattern === sections[index - 1].pattern && sections[index].pattern === sections[index - 2].pattern;
+      if (!repeated) continue;
+      const before = sections[index].pattern;
+      const start = index % alternatives.length;
+      const replacement = [...alternatives.slice(start), ...alternatives.slice(0, start)].find((pattern) => pattern !== before && pattern !== sections[index - 1].pattern) || 'editorial';
+      sections[index].pattern = replacement;
+      corrections.push({ ruleId: 'repeated-section-pattern', screen: screen.id, section: sections[index].title, before, after: replacement });
+    }
+    return { ...screen, sections };
+  });
+  return { ...blueprint, screens, qualityCorrections: [...(blueprint.qualityCorrections || []), ...corrections] };
 }
 
 function validateBlueprint(raw, spec) {
@@ -211,37 +264,76 @@ function validateBlueprint(raw, spec) {
     return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
   };
   const darkForWhite = (value, fallback) => 1.05 / (luminance(value) + 0.05) >= 4.5 ? value : fallback;
-  const allowedTypes = new Set(['marketing', 'auth', 'dashboard', 'list', 'form', 'detail']);
-  const allowedSurfaces = new Set(['client', 'admin']);
-  const allowedLayouts = new Set(['long-page', 'viewport', 'content']);
-  const allowedFieldKinds = new Set(['text', 'email', 'password', 'select', 'textarea']);
+  const allowedProductTypes = new Set(PRODUCT_TYPES.split('|'));
+  const allowedPlatforms = new Set(PLATFORMS.split('|'));
+  const allowedTypes = new Set(SCREEN_TYPES.split('|'));
+  const allowedSurfaces = new Set(['public', 'app', 'admin', 'mobile', 'client']);
+  const allowedLayouts = new Set(['long-page', 'viewport', 'content', 'immersive']);
+  const allowedFieldKinds = new Set(['text', 'email', 'password', 'number', 'date', 'search', 'select', 'textarea', 'toggle', 'radio', 'file']);
+  const allowedDensity = new Set(['compact', 'comfortable', 'immersive']);
+  const allowedNavigation = new Set(['public', 'topbar', 'sidebar', 'bottom-tabs', 'canvas', 'none']);
+  const allowedCompositions = new Set(['editorial', 'geometric', 'organic', 'technical', 'minimal']);
+  const allowedSectionPatterns = new Set(['editorial', 'split', 'bento', 'timeline', 'metrics', 'cards', 'contact']);
+  const sourceText = JSON.stringify({ raw, spec }).toLowerCase();
+  const inferredProductType = /购物|商城|商品|订单|checkout|e-?commerce/.test(sourceText) ? 'ecommerce'
+    : /社区|动态|帖子|关注|community|social/.test(sourceText) ? 'community'
+      : /文章|资讯|博客|内容|cms|article|content/.test(sourceText) ? 'content'
+        : /编辑器|ide|画布|工具|workspace|editor|canvas/.test(sourceText) ? 'tool'
+          : /移动|手机|ios|android|mobile/.test(sourceText) ? 'mobile'
+            : /报表|分析|指标|analytics/.test(sourceText) ? 'analytics'
+              : /官网|营销|品牌|landing|marketing/.test(sourceText) ? 'marketing'
+                : /后台|管理|权限|saas|dashboard/.test(sourceText) ? 'saas' : 'custom';
+  const productType = allowedProductTypes.has(raw?.productType) ? raw.productType : inferredProductType;
+  const inferredPlatform = productType === 'mobile' ? 'mobile-web' : productType === 'tool' ? 'desktop-web' : 'responsive-web';
+  const platform = allowedPlatforms.has(raw?.platform) ? raw.platform : inferredPlatform;
+  const mobilePlatform = platform === 'mobile-web' || platform === 'native-mobile';
+  const adminTypes = new Set(['dashboard', 'list', 'form', 'detail', 'settings']);
+  const immersiveTypes = new Set(['workspace', 'editor', 'canvas', 'map', 'media']);
   const fallbackName = String(spec?.name || spec?.projectName || 'AI 产品').slice(0, 60);
-  const screens = (Array.isArray(raw?.screens) ? raw.screens : []).slice(0, 8).map((screen, index) => ({
+  const screens = (Array.isArray(raw?.screens) ? raw.screens : []).slice(0, 12).map((screen, index) => {
+    const type = allowedTypes.has(screen?.type) ? screen.type : 'custom';
+    const adminIntent = /后台|管理|运营|cms|admin/.test(JSON.stringify(screen || {}).toLowerCase());
+    const defaultSurface = mobilePlatform ? 'mobile' : type === 'marketing' ? 'public' : adminTypes.has(type) && (adminIntent || ['saas', 'analytics'].includes(productType)) ? 'admin' : 'app';
+    const surface = allowedSurfaces.has(screen?.surface) ? screen.surface : defaultSurface;
+    const defaultLayout = type === 'marketing' ? 'long-page' : immersiveTypes.has(type) ? 'immersive' : ['form', 'detail', 'article', 'product', 'checkout'].includes(type) ? 'content' : 'viewport';
+    return {
     id: String(screen?.id || `screen-${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40),
     name: String(screen?.name || `页面 ${index + 1}`).slice(0, 60),
-    type: allowedTypes.has(screen?.type) ? screen.type : 'dashboard',
-    surface: allowedSurfaces.has(screen?.surface) ? screen.surface : screen?.type === 'marketing' ? 'client' : 'admin',
-    layoutMode: allowedLayouts.has(screen?.layoutMode) ? screen.layoutMode : screen?.type === 'marketing' ? 'long-page' : screen?.type === 'form' || screen?.type === 'detail' ? 'content' : 'viewport',
+    type,
+    surface,
+    layoutMode: allowedLayouts.has(screen?.layoutMode) ? screen.layoutMode : defaultLayout,
     description: String(screen?.description || '').slice(0, 160),
-    fields: (Array.isArray(screen?.fields) ? screen.fields : []).slice(0, 8).map((field, fieldIndex) => ({
+    fields: (Array.isArray(screen?.fields) ? screen.fields : []).slice(0, 10).map((field, fieldIndex) => ({
       label: String(field?.label || `字段 ${fieldIndex + 1}`).slice(0, 50),
       kind: allowedFieldKinds.has(field?.kind) ? field.kind : 'text',
       placeholder: String(field?.placeholder || `请输入${field?.label || ''}`).slice(0, 80),
       required: Boolean(field?.required),
     })),
-    actions: (Array.isArray(screen?.actions) ? screen.actions : []).slice(0, 4).map((item) => String(item).slice(0, 40)),
-    columns: (Array.isArray(screen?.columns) ? screen.columns : []).slice(0, 7).map((item) => String(item).slice(0, 40)),
-    stats: (Array.isArray(screen?.stats) ? screen.stats : []).slice(0, 4).map((item, statIndex) => ({
+    actions: (Array.isArray(screen?.actions) ? screen.actions : []).slice(0, 6).map((item) => String(item).slice(0, 40)),
+    columns: (Array.isArray(screen?.columns) ? screen.columns : []).slice(0, 8).map((item) => String(item).slice(0, 40)),
+    stats: (Array.isArray(screen?.stats) ? screen.stats : []).slice(0, 6).map((item, statIndex) => ({
       label: String(item?.label || `指标 ${statIndex + 1}`).slice(0, 40), value: String(item?.value || '—').slice(0, 24),
     })),
-    sections: (Array.isArray(screen?.sections) ? screen.sections : []).slice(0, 4).map((section, sectionIndex) => ({
+    sections: (Array.isArray(screen?.sections) ? screen.sections : []).slice(0, 6).map((section, sectionIndex) => ({
       title: String(section?.title || `区块 ${sectionIndex + 1}`).slice(0, 60),
-      items: (Array.isArray(section?.items) ? section.items : []).slice(0, 6).map((item) => String(item).slice(0, 80)),
+      eyebrow: String(section?.eyebrow || '').slice(0, 30),
+      description: String(section?.description || '').slice(0, 180),
+      pattern: allowedSectionPatterns.has(section?.pattern) ? section.pattern : ['split', 'bento', 'editorial', 'timeline'][sectionIndex % 4],
+      items: (Array.isArray(section?.items) ? section.items : []).slice(0, 8).map((item) => String(item).slice(0, 100)),
     })).filter((section) => section.items.length),
-  }));
+  }; });
   if (!screens.length) throw new Error('设计蓝图没有有效页面');
   return {
     productName: String(raw?.productName || fallbackName).slice(0, 60),
+    productType,
+    platform,
+    designDirection: {
+      tone: String(raw?.designDirection?.tone || '清晰、可信且符合产品场景').slice(0, 80),
+      density: allowedDensity.has(raw?.designDirection?.density) ? raw.designDirection.density : productType === 'tool' || productType === 'analytics' ? 'compact' : 'comfortable',
+      navigation: allowedNavigation.has(raw?.designDirection?.navigation) ? raw.designDirection.navigation : mobilePlatform ? 'bottom-tabs' : productType === 'tool' ? 'canvas' : ['saas', 'analytics'].includes(productType) ? 'sidebar' : productType === 'marketing' ? 'public' : 'topbar',
+      composition: allowedCompositions.has(raw?.designDirection?.composition) ? raw.designDirection.composition : productType === 'tool' ? 'technical' : productType === 'marketing' ? 'editorial' : 'minimal',
+      visualHook: String(raw?.designDirection?.visualHook || `${fallbackName} 的结构化品牌叙事`).slice(0, 120),
+    },
     theme: {
       primary: darkForWhite(hex(raw?.theme?.primary, '#0F172A'), '#0F172A'),
       accent: darkForWhite(hex(raw?.theme?.accent, '#0F766E'), '#0F766E'),
@@ -257,7 +349,9 @@ function compilePenDocument(blueprint) {
   const text = (name, content, size = 16, color = '$--text', weight = 400, extra = {}) => {
     const lines = String(content).split('\n');
     const measuredWidth = Math.min(720, Math.max(18, Array.from(lines.slice().sort((a, b) => b.length - a.length)[0] || '').length * size));
-    const measuredHeight = Math.ceil((extra.lineHeight || size * 1.35) * lines.length);
+    const targetWidth = Number(extra.width || measuredWidth);
+    const wrappedLines = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(Array.from(line).length * size * 0.92 / Math.max(targetWidth, 1))), 0);
+    const measuredHeight = Math.ceil((extra.lineHeight || size * 1.35) * wrappedLines);
     return { id: id('text'), type: 'text', name, content, fontFamily: 'IBM Plex Sans', fontSize: size, fontWeight: weight, fill: color, width: measuredWidth, height: measuredHeight, textGrowth: 'fixed-width', ...extra };
   };
   const frame = (name, props = {}, children = []) => ({ id: id('frame'), type: 'frame', name, ...props, children });
@@ -312,8 +406,8 @@ function compilePenDocument(blueprint) {
     return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: 800, layout: 'horizontal', fill: '$--surface', cornerRadius: 20, clip: true }, [
       frame('Auth Brand Panel', { width: 570, height: 'fill_container', layout: 'vertical', justifyContent: 'space-between', padding: 54, fill: '$--primary' }, [
         text('Brand', blueprint.productName, 22, '#FFFFFF', 700),
-        frame('Auth Message', { width: 'fill_container', layout: 'vertical', gap: 14 }, [text('Eyebrow', 'SECURE WORKSPACE', 12, '#FFFFFF', 700, { letterSpacing: 1.6 }), text('Headline Line 1', '让服务请求清晰有序', 36, '#FFFFFF', 700), text('Headline Line 2', '让协作处理全程可追踪', 36, '#FFFFFF', 700), text('Support Line 1', '统一受理、分派和跟踪内部工单', 16, '#F8FAFC'), text('Support Line 2', '帮助团队更快解决问题。', 16, '#F8FAFC')]),
-        text('Trust', '企业级权限 · 操作审计 · 数据隔离', 12, '#FFFFFF'),
+        frame('Auth Message', { width: 'fill_container', layout: 'vertical', gap: 14 }, [text('Eyebrow', 'WELCOME', 12, '#FFFFFF', 700, { letterSpacing: 1.6 }), text('Headline Line 1', screen.description || `欢迎使用 ${blueprint.productName}`, 36, '#FFFFFF', 700, { width: 450, textGrowth: 'fixed-width' }), text('Support Line 1', '安全进入你的账户，继续尚未完成的体验。', 16, '#F8FAFC', 400, { width: 440, textGrowth: 'fixed-width' })]),
+        text('Trust', '隐私保护 · 安全访问 · 状态可恢复', 12, '#FFFFFF'),
       ]),
       frame('Auth Form Area', { width: 'fill_container', height: 'fill_container', layout: 'vertical', alignItems: 'center', justifyContent: 'center', fill: '$--surface' }, [
         frame('Auth Card', { width: 420, layout: 'vertical', gap: 22 }, [
@@ -321,7 +415,7 @@ function compilePenDocument(blueprint) {
           ...fields.map(field),
           frame('Auth Helpers', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between' }, [text('Remember', '□ 记住我', 13, '$--muted'), text('Forgot', '忘记密码？', 13, '$--accent', 600)]),
           button(actions[0], true, 'fill_container'),
-          text('Register Link', '还没有账号？ 联系管理员开通', 13, '$--muted'),
+          text('Register Link', '还没有账号？ 创建账号或获取访问权限', 13, '$--muted'),
         ]),
       ]),
     ]);
@@ -331,7 +425,7 @@ function compilePenDocument(blueprint) {
     const items = screen.sections.flatMap((section) => section.items).filter(Boolean);
     const isHome = /首页|home/i.test(`${screen.id} ${screen.name}`);
     const isContact = /联系|contact/i.test(`${screen.id} ${screen.name}`);
-    const stats = screen.stats.length ? screen.stats : [{ label: '服务客户', value: '500+' }, { label: '产品方案', value: '30+' }, { label: '合作伙伴', value: '120+' }];
+    const stats = screen.stats;
     const sectionData = screen.sections.length ? screen.sections : [
       { title: '核心产品与服务', items: ['智能化产品平台', '行业数字化解决方案', '专业咨询与交付服务'] },
       { title: '为什么选择我们', items: ['深入理解业务场景', '稳定可靠的技术能力', '贯穿全程的专业支持'] },
@@ -343,9 +437,10 @@ function compilePenDocument(blueprint) {
       { title: '客户成功案例', items: ['效率提升实践', '协同升级实践', '数字化转型实践'] },
       { title: '最新动态', items: ['产品能力升级', '行业方案发布', '服务体系焕新'] },
     ][sectionData.length - 1]);
+    const navLabels = [...new Set(['首页', ...blueprint.screens.filter((item) => item.surface === 'public').map((item) => item.name), ...sectionData.map((section) => section.title)])].slice(0, 5);
     const publicNav = frame('Public Navigation', { width: 'fill_container', height: 72, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 48, 0, 48], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [
       text('Public Brand', blueprint.productName, 20, '$--text', 700),
-      frame('Public Nav Links', { layout: 'horizontal', gap: 28, alignItems: 'center' }, ['首页', '产品服务', '解决方案', '新闻动态', '关于我们'].map((label) => text(`Public Nav · ${label}`, label, 14, screen.name.includes(label) || (label === '首页' && isHome) ? '$--accent' : '$--muted', screen.name.includes(label) || (label === '首页' && isHome) ? 600 : 400))),
+      frame('Public Nav Links', { layout: 'horizontal', gap: 28, alignItems: 'center' }, navLabels.map((label) => text(`Public Nav · ${label}`, label, 14, screen.name.includes(label) || (label === '首页' && isHome) ? '$--accent' : '$--muted', screen.name.includes(label) || (label === '首页' && isHome) ? 600 : 400))),
       button(actions[1] || '联系我们', true),
     ]);
     const hero = frame('Marketing Hero', { width: 'fill_container', height: 390, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', gap: 48, padding: [52, 64, 52, 64], fill: '$--background' }, [
@@ -355,17 +450,41 @@ function compilePenDocument(blueprint) {
         text('Hero Description', screen.description || '以可靠的产品、专业的服务和持续创新，为客户创造长期价值。', 16, '$--muted', 400, { width: 610, textGrowth: 'fixed-width', lineHeight: 26 }),
         frame('Hero Actions', { layout: 'horizontal', gap: 12 }, [button(actions[0] || '了解产品', true), button(actions[1] || '联系我们', false)]),
       ]),
-      frame('Hero Proof', { width: 470, height: 260, layout: 'vertical', gap: 20, padding: 30, fill: '$--primary', cornerRadius: 16 }, [
-        text('Proof Label', '值得信赖的合作伙伴', 13, '#FFFFFF', 600),
-        text('Proof Headline', items[3] || '用专业能力解决真实业务问题', 24, '#FFFFFF', 700, { width: 400, textGrowth: 'fixed-width' }),
-        frame('Proof Metrics', { width: 'fill_container', layout: 'horizontal', gap: 14 }, stats.slice(0, 3).map((stat) => frame(`Proof Metric · ${stat.label}`, { width: 'fill_container', layout: 'vertical', gap: 4 }, [text('Proof Value', stat.value, 23, '#FFFFFF', 700), text('Proof Metric Label', stat.label, 11, '#FFFFFF', 400)]))),
+      frame('Hero Visual System', { width: 470, height: 260, layout: 'vertical', justifyContent: 'space-between', gap: 20, padding: 30, fill: '$--primary', cornerRadius: blueprint.designDirection.composition === 'geometric' ? 2 : 20 }, [
+        frame('Visual Hook Header', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between' }, [text('Visual Label', blueprint.designDirection.composition.toUpperCase(), 11, '#FFFFFF', 700, { letterSpacing: 1.6 }), text('Visual Mark', '●  ●  ●', 11, '$--accent-soft', 700)]),
+        text('Visual Hook', blueprint.designDirection.visualHook, 23, '#FFFFFF', 700, { width: 400, textGrowth: 'fixed-width', lineHeight: 31 }),
+        stats.length ? frame('Proof Metrics', { width: 'fill_container', layout: 'horizontal', gap: 14 }, stats.slice(0, 3).map((stat) => frame(`Proof Metric · ${stat.label}`, { width: 'fill_container', layout: 'vertical', gap: 4 }, [text('Proof Value', stat.value, 23, '#FFFFFF', 700), text('Proof Metric Label', stat.label, 11, '#FFFFFF', 400)]))) : frame('Visual Rails', { width: 'fill_container', layout: 'vertical', gap: 9 }, [frame('Rail 1', { width: 'fill_container', height: 3, fill: '$--accent-soft' }), frame('Rail 2', { width: 280, height: 3, fill: '$--accent' }), frame('Rail 3', { width: 160, height: 3, fill: '#FFFFFF' })]),
       ]),
     ]);
     const contentSections = sectionData.slice(0, isHome ? 4 : 2).map((section, sectionIndex) => {
-      const cards = (section.items.length ? section.items : ['核心能力', '应用场景', '客户价值']).slice(0, 3);
-      return frame(`Marketing Section · ${section.title}`, { width: 'fill_container', height: 300, layout: 'vertical', gap: 24, padding: [38, 64, 38, 64], fill: sectionIndex % 2 ? '$--background' : '$--surface' }, [
-        frame('Marketing Section Heading', { width: 'fill_container', layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between' }, [text('Section Title', section.title, 26, '$--text', 700), text('Section Link', '查看全部 →', 13, '$--accent', 600)]),
-        frame('Marketing Cards', { width: 'fill_container', layout: 'horizontal', gap: 18 }, cards.map((item, cardIndex) => frame(`Content Card ${cardIndex + 1}`, { width: 'fill_container', height: 170, layout: 'vertical', gap: 12, padding: 22, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [text('Card Number', `0${cardIndex + 1}`, 12, '$--accent', 700), text('Card Title', item, 18, '$--text', 600, { width: 330, textGrowth: 'fixed-width' }), text('Card Description', '了解相关能力、应用场景以及可以为客户带来的实际价值。', 13, '$--muted', 400, { width: 330, textGrowth: 'fixed-width' })]))),
+      const entries = (section.items.length ? section.items : ['核心能力', '应用场景', '客户价值']).slice(0, 4);
+      const pattern = section.pattern || ['split', 'bento', 'editorial', 'timeline'][sectionIndex % 4];
+      const eyebrow = section.eyebrow || `0${sectionIndex + 1} / ${blueprint.productName}`;
+      const description = section.description || entries[0] || screen.description;
+      const headingBlock = (width = 420) => frame('Marketing Section Intro', { width, layout: 'vertical', gap: 12 }, [
+        text('Section Eyebrow', eyebrow, 11, '$--accent', 700, { letterSpacing: 1.4 }),
+        text('Section Title', section.title, 28, '$--text', 700, { width, textGrowth: 'fixed-width', lineHeight: 36 }),
+        text('Section Description', description, 14, '$--muted', 400, { width, textGrowth: 'fixed-width', lineHeight: 23 }),
+      ]);
+      const item = (entry, itemIndex, width = 330, emphasized = false) => frame(`Content Item ${itemIndex + 1}`, { width, height: emphasized ? 214 : 148, layout: 'vertical', justifyContent: 'space-between', gap: 12, padding: emphasized ? 28 : 20, fill: emphasized ? '$--primary' : '$--surface', cornerRadius: emphasized ? 18 : 10, stroke: emphasized ? undefined : { fill: '$--border', thickness: 1 } }, [
+        text('Item Index', String(itemIndex + 1).padStart(2, '0'), 11, emphasized ? '#FFFFFF' : '$--accent', 700, { letterSpacing: 1.2 }),
+        text('Item Title', entry, emphasized ? 21 : 16, emphasized ? '#FFFFFF' : '$--text', 600, { width: width - (emphasized ? 56 : 40), textGrowth: 'fixed-width', lineHeight: emphasized ? 29 : 23 }),
+      ]);
+      if (pattern === 'split') return frame(`Marketing Section · ${section.title} · split`, { width: 'fill_container', height: 360, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', gap: 70, padding: [48, 64, 48, 64], fill: sectionIndex % 2 ? '$--surface' : '$--background' }, [
+        headingBlock(440), frame('Split Content', { width: 'fill_container', layout: 'vertical', gap: 10 }, entries.slice(0, 3).map((entry, itemIndex) => frame(`Split Row ${itemIndex + 1}`, { width: 'fill_container', height: 68, layout: 'horizontal', alignItems: 'center', gap: 18, padding: [0, 18, 0, 18], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [text('Split Index', `0${itemIndex + 1}`, 12, '$--accent', 700), text('Split Title', entry, 16, '$--text', 600, { width: 560, textGrowth: 'fixed-width', lineHeight: 22 })]))),
+      ]);
+      if (pattern === 'editorial') return frame(`Marketing Section · ${section.title} · editorial`, { width: 'fill_container', height: 330, layout: 'horizontal', alignItems: 'center', gap: 46, padding: [46, 64, 46, 64], fill: '$--primary' }, [
+        text('Editorial Number', String(sectionIndex + 1).padStart(2, '0'), 92, '#FFFFFF', 700, { width: 150, textGrowth: 'fixed-width' }),
+        frame('Editorial Copy', { width: 430, layout: 'vertical', gap: 14 }, [text('Editorial Eyebrow', eyebrow, 11, '#FFFFFF', 700, { letterSpacing: 1.5 }), text('Editorial Title', section.title, 30, '#FFFFFF', 700, { width: 420, textGrowth: 'fixed-width', lineHeight: 38 }), text('Editorial Description', description, 14, '#FFFFFF', 400, { width: 410, textGrowth: 'fixed-width', lineHeight: 23 })]),
+        frame('Editorial List', { width: 'fill_container', layout: 'vertical', gap: 14 }, entries.slice(0, 3).map((entry, itemIndex) => frame(`Editorial Row ${itemIndex + 1}`, { width: 'fill_container', layout: 'horizontal', gap: 16, padding: [12, 0, 12, 0], stroke: { fill: '$--border-strong', thickness: { bottom: 1 } } }, [text('Editorial Bullet', '—', 16, '$--accent-soft', 700), text('Editorial Item', entry, 16, '#FFFFFF', 500, { width: 500, textGrowth: 'fixed-width', lineHeight: 24 })]))),
+      ]);
+      if (pattern === 'timeline') return frame(`Marketing Section · ${section.title} · timeline`, { width: 'fill_container', height: 350, layout: 'vertical', gap: 34, padding: [44, 64, 44, 64], fill: '$--background' }, [
+        frame('Timeline Heading', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between', alignItems: 'flex-end' }, [headingBlock(520), text('Timeline Link', '继续了解  ↗', 13, '$--accent', 600)]),
+        frame('Timeline Track', { width: 'fill_container', layout: 'horizontal', gap: 0 }, entries.slice(0, 4).map((entry, itemIndex) => frame(`Timeline Step ${itemIndex + 1}`, { width: 'fill_container', height: 116, layout: 'vertical', gap: 12, padding: [16, 20, 16, 0], stroke: { fill: '$--border-strong', thickness: { top: 2 } } }, [text('Timeline Index', `0${itemIndex + 1}`, 11, '$--accent', 700), text('Timeline Item', entry, 15, '$--text', 600, { width: 250, textGrowth: 'fixed-width', lineHeight: 22 })]))),
+      ]);
+      return frame(`Marketing Section · ${section.title} · bento`, { width: 'fill_container', height: 390, layout: 'vertical', gap: 28, padding: [42, 64, 42, 64], fill: sectionIndex % 2 ? '$--background' : '$--surface' }, [
+        frame('Bento Heading', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between', alignItems: 'flex-end' }, [headingBlock(520), text('Bento Hook', blueprint.designDirection.visualHook, 12, '$--muted', 500, { width: 360, textGrowth: 'fixed-width', lineHeight: 19 })]),
+        frame('Bento Grid', { width: 'fill_container', layout: 'horizontal', gap: 14 }, entries.slice(0, 3).map((entry, itemIndex) => item(entry, itemIndex, itemIndex === 0 ? 480 : 330, itemIndex === 0))),
       ]);
     });
     const contactFields = screen.fields.length ? screen.fields : [{ label: '姓名', kind: 'text', placeholder: '请输入姓名', required: true }, { label: '邮箱', kind: 'email', placeholder: '请输入邮箱', required: true }, { label: '留言内容', kind: 'textarea', placeholder: '请描述您的需求', required: true }];
@@ -378,6 +497,59 @@ function compilePenDocument(blueprint) {
     const children = [publicNav, hero, ...(isContact ? [contactSection] : contentSections), cta, footer].filter(Boolean);
     const pageHeight = children.reduce((sum, child) => sum + Number(child.height || 0), 0);
     return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: pageHeight, layout: 'vertical', fill: '$--surface', cornerRadius: 20, clip: true }, children);
+  };
+  const experienceScreen = (screen, index) => {
+    const actions = screen.actions.length ? screen.actions : ['继续探索'];
+    const sectionData = screen.sections.length ? screen.sections : [{ title: screen.name, items: [screen.description || '围绕核心任务组织真实内容', '清晰呈现下一步操作', '覆盖加载、空态与错误状态'] }];
+    const navItems = blueprint.screens.filter((item) => item.surface === screen.surface).slice(0, 5).map((item) => item.name);
+    const commerce = ['catalog', 'product', 'cart', 'checkout'].includes(screen.type);
+    const editorial = ['feed', 'article', 'profile', 'media'].includes(screen.type);
+    const content = sectionData.slice(0, 5).map((section, sectionIndex) => frame(`${commerce ? 'Commerce' : editorial ? 'Editorial' : 'Experience'} Section · ${section.title}`, {
+      width: 'fill_container', layout: 'vertical', gap: 18, padding: [26, 34, 26, 34], fill: sectionIndex % 2 ? '$--background' : '$--surface', cornerRadius: 14,
+    }, [
+      text('Section Title', section.title, 24, '$--text', 700),
+      frame(commerce ? 'Product Grid' : editorial ? 'Content Stream' : 'Content Collection', { width: 'fill_container', layout: 'horizontal', gap: 16 }, (section.items.length ? section.items : ['主要内容']).slice(0, 4).map((item, itemIndex) => frame(`Content Item ${itemIndex + 1}`, { width: 'fill_container', height: commerce ? 210 : 150, layout: 'vertical', justifyContent: 'space-between', gap: 12, padding: 20, fill: '$--surface', cornerRadius: 12, stroke: { fill: '$--border', thickness: 1 } }, [
+        frame('Content Visual', { width: 'fill_container', height: commerce ? 104 : 54, cornerRadius: 8, fill: itemIndex % 2 ? '$--accent-soft' : '$--table-head' }),
+        text('Content Title', item, 16, '$--text', 600, { width: 230, textGrowth: 'fixed-width' }),
+        commerce ? text('Product Meta', `¥${99 + itemIndex * 60}.00`, 14, '$--accent', 700) : text('Content Meta', '精选内容 · 刚刚更新', 12, '$--muted'),
+      ]))),
+    ]));
+    const form = screen.fields.length ? frame('Experience Form', { width: 620, layout: 'vertical', gap: 16, padding: 26, fill: '$--surface', cornerRadius: 14, stroke: { fill: '$--border', thickness: 1 } }, [...screen.fields.map(field), button(actions[0], true, 'fill_container')]) : null;
+    return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: Math.max(800, 250 + content.length * 240), layout: 'vertical', fill: '$--background', cornerRadius: 20, clip: true }, [
+      frame('Experience Navigation', { width: 'fill_container', height: 72, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 38, 0, 38], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [text('Brand', blueprint.productName, 20, '$--text', 700), frame('Navigation Links', { layout: 'horizontal', gap: 24 }, (navItems.length ? navItems : ['发现', '内容', '我的']).map((label) => text(`Navigation · ${label}`, label, 14, label === screen.name ? '$--accent' : '$--muted', label === screen.name ? 600 : 400))), button(actions.at(-1), true)]),
+      frame('Experience Main', { width: 'fill_container', layout: 'vertical', gap: 24, padding: 34 }, [
+        frame('Experience Heading', { width: 'fill_container', layout: 'horizontal', justifyContent: 'space-between', alignItems: 'center' }, [frame('Experience Copy', { layout: 'vertical', gap: 9 }, [text('Page Title', screen.name, 34, '$--text', 700), text('Page Description', screen.description || '围绕当前用户目标组织内容与操作', 15, '$--muted')]), frame('Primary Actions', { layout: 'horizontal', gap: 10 }, actions.slice(0, 2).map((label, actionIndex) => button(label, actionIndex === 0)))]),
+        ...content,
+        ...(form ? [form] : []),
+      ]),
+    ]);
+  };
+  const toolScreen = (screen, index) => {
+    const tools = screen.actions.length ? screen.actions : ['选择', '新建', '运行', '检查'];
+    const items = screen.sections.flatMap((section) => section.items).slice(0, 8);
+    return frame(`Screen ${index + 1} · ${screen.name}`, { width: 1360, height: 800, layout: 'vertical', fill: '$--background', cornerRadius: 20, clip: true }, [
+      frame('Tool Header', { width: 'fill_container', height: 56, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 18, 0, 18], fill: '$--primary' }, [text('Tool Brand', blueprint.productName, 18, '#FFFFFF', 700), text('Tool Context', screen.name, 13, '#FFFFFF', 500), frame('Window Actions', { layout: 'horizontal', gap: 10 }, tools.slice(0, 3).map((label) => text(`Tool Action · ${label}`, label, 12, '#FFFFFF', 500)))]),
+      frame('Tool Workspace', { width: 'fill_container', height: 'fill_container', layout: 'horizontal', fill: '$--background' }, [
+        frame('Tool Rail', { width: 58, height: 'fill_container', layout: 'vertical', gap: 18, alignItems: 'center', padding: [18, 0, 18, 0], fill: '$--primary' }, tools.slice(0, 5).map((label, toolIndex) => frame(`Tool · ${label}`, { width: 34, height: 34, layout: 'horizontal', alignItems: 'center', justifyContent: 'center', cornerRadius: 8, fill: toolIndex === 0 ? '$--primary-active' : '$--primary' }, [text('Tool Initial', Array.from(label)[0] || '·', 14, '#FFFFFF', 600)]))),
+        frame('Resource Panel', { width: 250, height: 'fill_container', layout: 'vertical', gap: 12, padding: 18, fill: '$--surface', stroke: { fill: '$--border', thickness: { right: 1 } } }, [text('Resource Title', screen.sections[0]?.title || '资源', 15, '$--text', 600), ...(items.length ? items : ['项目结构', '工作文件', '输出结果']).map((item) => text(`Resource · ${item}`, item, 13, '$--muted'))]),
+        frame('Workspace Canvas', { width: 'fill_container', height: 'fill_container', layout: 'vertical', gap: 16, padding: 22, fill: '$--background' }, [text('Workspace Title', screen.name, 22, '$--text', 700), frame('Primary Canvas', { width: 'fill_container', height: 'fill_container', layout: 'vertical', alignItems: 'center', justifyContent: 'center', fill: '$--surface', cornerRadius: 10, stroke: { fill: '$--border', thickness: 1 } }, [text('Canvas Purpose', screen.description || '在这里完成核心创作与操作', 16, '$--muted')])]),
+        frame('Inspector Panel', { width: 260, height: 'fill_container', layout: 'vertical', gap: 16, padding: 18, fill: '$--surface', stroke: { fill: '$--border', thickness: { left: 1 } } }, [text('Inspector Title', '属性与上下文', 15, '$--text', 600), text('Inspector Content', '选择内容后显示相关属性、状态和操作。', 13, '$--muted', 400, { width: 220, textGrowth: 'fixed-width' })]),
+      ]),
+    ]);
+  };
+  const mobileScreen = (screen, index) => {
+    const actions = screen.actions.length ? screen.actions : ['继续'];
+    const sections = screen.sections.length ? screen.sections : [{ title: screen.name, items: [screen.description || '主要内容', '推荐内容', '最近活动'] }];
+    return frame(`Screen ${index + 1} · ${screen.name}`, { width: 390, height: 844, layout: 'vertical', fill: '$--background', cornerRadius: 28, clip: true }, [
+      frame('Mobile Status Bar', { width: 'fill_container', height: 28, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 18, 0, 18], fill: '$--surface' }, [text('Mobile Time', '09:41', 11, '$--text', 600), text('Mobile Status', '●  Wi-Fi  100%', 10, '$--muted')]),
+      frame('Mobile Header', { width: 'fill_container', height: 58, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 18, 0, 18], fill: '$--surface', stroke: { fill: '$--border', thickness: { bottom: 1 } } }, [text('Mobile Title', screen.name, 20, '$--text', 700), text('Mobile Action', actions[0], 13, '$--accent', 600)]),
+      frame('Mobile Content', { width: 'fill_container', height: 'fill_container', layout: 'vertical', gap: 16, padding: 18, fill: '$--background' }, [
+        text('Mobile Description', screen.description || '完成当前核心任务', 14, '$--muted', 400, { width: 340, textGrowth: 'fixed-width' }),
+        ...sections.slice(0, 4).map((section) => frame(`Mobile Section · ${section.title}`, { width: 'fill_container', layout: 'vertical', gap: 12, padding: 16, fill: '$--surface', cornerRadius: 14 }, [text('Mobile Section Title', section.title, 16, '$--text', 600), ...section.items.slice(0, 4).map((item) => text(`Mobile Item · ${item}`, item, 14, '$--text', 400, { width: 320, textGrowth: 'fixed-width' }))])),
+        ...screen.fields.slice(0, 5).map(field),
+      ]),
+      frame('Bottom Navigation', { width: 'fill_container', height: 70, layout: 'horizontal', alignItems: 'center', justifyContent: 'space-between', padding: [0, 24, 0, 24], fill: '$--surface', stroke: { fill: '$--border', thickness: { top: 1 } } }, ['首页', '发现', '操作', '我的'].map((label) => text(`Bottom Tab · ${label}`, label, 12, label === screen.name ? '$--accent' : '$--muted', label === screen.name ? 600 : 400))),
+    ]);
   };
   const appScreen = (screen, index) => {
     const actions = screen.actions.length ? screen.actions : screen.type === 'list' ? [`新建${screen.name.replace(/列表|管理/g, '') || '记录'}`] : screen.type === 'form' ? ['保存', '取消'] : ['导出报告'];
@@ -414,10 +586,15 @@ function compilePenDocument(blueprint) {
     ]);
   };
   const screens = blueprint.screens.map((screen, index) => {
+    if (screen.surface === 'mobile' || ['mobile-web', 'native-mobile'].includes(blueprint.platform)) return mobileScreen(screen, index);
     if (screen.type === 'marketing') return marketingScreen(screen, index);
-    return screen.type === 'auth' ? authScreen(screen, index) : appScreen(screen, index);
+    if (screen.type === 'auth') return authScreen(screen, index);
+    if (['workspace', 'editor', 'canvas', 'map'].includes(screen.type) || screen.layoutMode === 'immersive') return toolScreen(screen, index);
+    if (screen.surface === 'admin' || (['saas', 'analytics'].includes(blueprint.productType) && ['dashboard', 'list', 'form', 'detail', 'settings'].includes(screen.type))) return appScreen(screen, index);
+    return experienceScreen(screen, index);
   });
   const canvasHeight = screens.reduce((sum, screen) => sum + Number(screen.height || 800), 0) + Math.max(0, screens.length - 1) * 40 + 80;
+  const canvasWidth = Math.max(...screens.map((screen) => Number(screen.width || 0))) + 80;
   return {
     version: '1.0',
     variables: {
@@ -436,7 +613,7 @@ function compilePenDocument(blueprint) {
       '--warning': { type: 'color', value: '#B45309' },
     },
     children: [frame(`${blueprint.productName} · UI Design`, {
-      x: 0, y: 0, width: 1440, height: canvasHeight, layout: 'vertical', gap: 40, padding: 40, fill: '$--background',
+      x: 0, y: 0, width: canvasWidth, height: canvasHeight, layout: 'vertical', gap: 40, padding: 40, fill: '$--background',
     }, screens)],
   };
 }
@@ -453,7 +630,10 @@ async function generateDesign(projectDir, settings, context = {}, options = {}) 
   const rawBlueprint = options.planBlueprint
     ? await options.planBlueprint(spec)
     : await planBlueprintIncrementally(spec, settings, context, { ...options, skill });
-  const blueprint = validateBlueprint(rawBlueprint, spec);
+  const blueprint = normalizeBlueprintVisualPatterns(validateBlueprint(rawBlueprint, spec));
+  const visualQuality = analyzeBlueprintVisualQuality(blueprint);
+  if (visualQuality.errorCount > 0) throw new Error(`OpenPencil 视觉门禁未通过：${visualQuality.findings.filter((item) => item.severity === 'error').map((item) => item.message).join('；')}`);
+  if (blueprint.qualityCorrections.length && context.onOutput) context.onOutput(`OpenPencil 蓝图自动纠偏：已修正 ${blueprint.qualityCorrections.length} 个重复区块版式。\n`);
   const designDir = path.join(projectDir, '.taskflow', 'design');
   fs.mkdirSync(designDir, { recursive: true });
   const penPath = path.join(designDir, 'source.pen');
@@ -464,13 +644,29 @@ async function generateDesign(projectDir, settings, context = {}, options = {}) 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     fs.copyFileSync(figPath, path.join(revisionDir, `${stamp}-before-regenerate.fig`));
   }
-  fs.writeFileSync(penPath, JSON.stringify(compilePenDocument(blueprint), null, 2));
-  await runCLI(runtime, ['convert', penPath, '--format', 'fig', '--output', figPath], context, { ...options, cwd: designDir, projectDir, captureOutput: true });
+  let agentResult = null;
+  if (options.generator === 'legacy-pen') {
+    fs.writeFileSync(penPath, JSON.stringify(compilePenDocument(blueprint), null, 2));
+    await runCLI(runtime, ['convert', penPath, '--format', 'fig', '--output', figPath], context, { ...options, cwd: designDir, projectDir, captureOutput: true });
+  } else {
+    const runAgent = options.generateWithDesignAgent || generateWithDesignAgent;
+    agentResult = await runAgent({
+      runtime, blueprint, settings, context, designDir,
+      skillText: skillPrompt(skill),
+      visualReview: options.visualReview !== false,
+      callLLM: options.callLLM,
+    });
+  }
   if (!fs.existsSync(figPath) || fs.statSync(figPath).size === 0) throw new Error('OpenPencil 未生成有效 source.fig');
   const manifest = {
     schemaVersion: 2, tool: 'openpencil', version: runtime.version, createdAt: new Date().toISOString(),
-    source: '.taskflow/spec.json', blueprint: '.taskflow/design/blueprint.json', pen: '.taskflow/design/source.pen', design: '.taskflow/design/source.fig', preview: '.taskflow/design/preview.svg',
-    generator: 'native-pen', skill: skillIdentity(skill), handoff: '.taskflow/design/handoff.json', screens: blueprint.screens.map(({ id, name, type, surface, layoutMode }) => ({ id, name, type, surface, layoutMode })),
+    source: '.taskflow/spec.json', blueprint: '.taskflow/design/blueprint.json',
+    pen: options.generator === 'legacy-pen' ? '.taskflow/design/source.pen' : null,
+    jsx: options.generator === 'legacy-pen' ? null : '.taskflow/design/source.jsx',
+    design: '.taskflow/design/source.fig', preview: '.taskflow/design/preview.svg', rasterPreview: options.generator === 'legacy-pen' ? null : '.taskflow/design/preview.png',
+    generator: options.generator === 'legacy-pen' ? 'native-pen' : 'openpencil-jsx-agent',
+    agentReport: agentResult ? '.taskflow/design/agent-report.json' : null,
+    skill: skillIdentity(skill), handoff: '.taskflow/design/handoff.json', screens: blueprint.screens.map(({ id, name, type, surface, layoutMode }) => ({ id, name, type, surface, layoutMode })),
   };
   fs.writeFileSync(path.join(designDir, 'blueprint.json'), JSON.stringify(blueprint, null, 2));
   fs.writeFileSync(path.join(designDir, 'handoff.json'), JSON.stringify(buildDesignHandoff(blueprint, skill), null, 2));
@@ -524,6 +720,8 @@ async function analyzeDesign(projectDir, context = {}, options = {}) {
     colors: parseJSON(colorsResult.output),
     typography: parseJSON(typographyResult.output),
     spacing: parseJSON(spacingResult.output),
+    visual: analyzeBlueprintVisualQuality(readJSON(path.join(designDir, 'blueprint.json'), {})),
+    agent: readJSON(path.join(designDir, 'agent-report.json')),
     screens: readJSON(path.join(designDir, 'manifest.json'), {})?.screens || [],
   };
   if (context.onOutput) {
@@ -680,7 +878,7 @@ async function prepareCodegenContext(projectDir, context = {}, options = {}) {
     blueprint,
     handoff,
     tokens: { colors: quality.colors || null, typography: quality.typography || null, spacing: quality.spacing || null },
-    quality: { info: quality.info || null, lint: quality.lint || null },
+    quality: { info: quality.info || null, lint: quality.lint || null, visual: quality.visual || null },
     recentChanges: changes.slice(-10),
   };
   fs.writeFileSync(path.join(designDir, 'codegen-context.json'), JSON.stringify(payload, null, 2));
@@ -711,4 +909,4 @@ function writeCodegenLock(projectDir, designContext, result = {}) {
   return lock;
 }
 
-module.exports = { resolveRuntime, resolveDesignSkill, status, generateDesign, readDesignState, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations, compileOperations, parseJSON, planBlueprintIncrementally, buildDesignHandoff };
+module.exports = { resolveRuntime, resolveDesignSkill, status, generateDesign, readDesignState, importPreview, analyzeDesign, modifyDesign, prepareCodegenContext, codegenPrompt, writeCodegenLock, validateBlueprint, compilePenDocument, validateOperations, compileOperations, parseJSON, planBlueprintIncrementally, buildDesignHandoff, analyzeBlueprintVisualQuality, normalizeBlueprintVisualPatterns };

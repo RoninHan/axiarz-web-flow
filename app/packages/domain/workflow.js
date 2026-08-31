@@ -80,6 +80,16 @@ function applyCommand(current, command, meta) {
     next.activeStage = id;
     if (next.currentJob && next.currentJob.stageId === id) next.currentJob = { ...next.currentJob, status: 'passed', finishedAt: now };
     event = { type: 'workflow.stageReady', stageId: id, jobId: next.currentJob && next.currentJob.id };
+  } else if (command.type === 'COMPLETE_TEST_STAGE') {
+    assertStageId(command.stageId);
+    const id = command.stageId;
+    if (id !== 5) throw new WorkflowError('INVALID_AUTO_COMPLETE_STAGE', '只有 AI Test 支持自动完成');
+    if (next.stages[id] !== 'running') throw new WorkflowError('STAGE_NOT_RUNNING', `階段 ${id} 不在執行中`);
+    if (command.checksPassed !== true) throw new WorkflowError('TEST_GATE_NOT_PASSED', 'AI Test 尚未全部通过');
+    next.stages[id] = 'done';
+    next.activeStage = id;
+    if (next.currentJob && next.currentJob.stageId === id) next.currentJob = { ...next.currentJob, status: 'passed', finishedAt: now };
+    event = { type: 'workflow.testStageAutoCompleted', stageId: id, jobId: next.currentJob && next.currentJob.id };
   } else if (command.type === 'FAIL_STAGE') {
     assertStageId(command.stageId);
     const id = command.stageId;

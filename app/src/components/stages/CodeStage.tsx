@@ -1,3 +1,4 @@
+import { Check, CircleAlert, X } from 'lucide-react';
 import { usePipeline } from '../../store';
 
 export default function CodeStage() {
@@ -13,20 +14,20 @@ export default function CodeStage() {
           {codeBatchErrors.length > 0 && (
             <details>
               <summary>生成批次異常（{codeBatchErrors.length}）</summary>
-              {codeBatchErrors.map((error, index) => <div key={`${error.round}-${error.batch}-${index}`}>• 第 {error.round} 輪／{error.batch}：{error.message}</div>)}
+              {codeBatchErrors.map((error, index) => <div key={`${error.round}-${error.batch}-${index}`}><CircleAlert aria-hidden="true" /> 第 {error.round} 輪／{error.batch}：{error.message}</div>)}
             </details>
           )}
           {codeValidation?.runtime && (
             <div className="gate-steps" aria-label="可運行性門禁結果">
               {codeValidation.runtime.steps.map((step) => (
                 <div className={`gate-step ${step.ok ? 'ok' : 'fail'}`} key={step.name} title={step.output || undefined}>
-                  <span aria-hidden="true">{step.ok ? '✓' : '×'}</span>
+                  <span aria-hidden="true">{step.ok ? <Check /> : <X />}</span>
                   <span>{step.name}</span>
                 </div>
               ))}
             </div>
           )}
-          {contractIssues.map((issue) => <div key={issue}>• {issue}</div>)}
+          {contractIssues.map((issue) => <div key={issue}><CircleAlert aria-hidden="true" /> {issue}</div>)}
         </div>
       )}
       <div className="code-view">

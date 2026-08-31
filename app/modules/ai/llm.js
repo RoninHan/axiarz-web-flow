@@ -66,11 +66,13 @@ const PRESETS = {
   deepseek:  { baseUrl: 'https://api.deepseek.com/v1',          model: 'deepseek-chat' },
   glm:       { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
   kimi:      { baseUrl: 'https://api.moonshot.cn/v1',           model: 'moonshot-v1-8k' },
+  mimo:      { baseUrl: 'https://api.xiaomimimo.com/v1',        model: 'mimo-v2.5' },
   anthropic: { baseUrl: '',                                     model: 'claude-sonnet-4-20250514' },
 };
 
 function stageModelKey(operation) {
   const value = String(operation || '').toLowerCase();
+  if (/视觉评审|视觉复验|visual review|visual verification/.test(value)) return 'designVision';
   if (/测试|test|e2e|contract/.test(value)) return 'test';
   if (/review|审查|審查/.test(value)) return 'review';
   if (/代码|代碼|coding|工程化|前端|后端|後端|css|javascript|html/.test(value)) return 'code';
@@ -81,9 +83,35 @@ function stageModelKey(operation) {
 function settingsForOperation(settings, operation) {
   const selected = { ...settings };
   const stageModels = settings && settings.stageModels;
-  const model = stageModels && stageModels[stageModelKey(operation)];
+  const stage = stageModelKey(operation);
+  const provider = String(settings?.provider || '').toLowerCase();
+  const automaticVisionModel = stage !== 'designVision' ? ''
+    : provider === 'deepseek' ? 'deepseek-v4-flash-vision-exp'
+      : provider === 'mimo' ? 'mimo-v2.5'
+        : '';
+  const model = stageModels && stageModels[stage]
+    || automaticVisionModel
+    || stage === 'designVision' && stageModels && stageModels.design
+    || '';
   if (typeof model === 'string' && model.trim()) selected.model = model.trim();
   return selected;
+}
+
+function normalizeImage(image) {
+  const value = typeof image === 'string' ? image : image && (image.dataUrl || image.url);
+  const match = String(value || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([a-zA-Z0-9+/=\s]+)$/);
+  if (!match) throw new Error('视觉评审图片必须是 base64 data URL');
+  return { dataUrl: `data:${match[1]};base64,${match[2].replace(/\s/g, '')}`, mediaType: match[1], data: match[2].replace(/\s/g, '') };
+}
+
+function openAIUserContent(user, images) {
+  if (!images.length) return user;
+  return [{ type: 'text', text: user }, ...images.map((item) => ({ type: 'image_url', image_url: { url: item.dataUrl, detail: 'high' } }))];
+}
+
+function anthropicUserContent(user, images) {
+  if (!images.length) return user;
+  return [{ type: 'text', text: user }, ...images.map((item) => ({ type: 'image', source: { type: 'base64', media_type: item.mediaType, data: item.data } }))];
 }
 
 // 通用 LLM 調用(openai 兼容系 / anthropic),零 SDK 依賴
@@ -94,11 +122,18 @@ async function callLLM({ system, user }, settings, context = {}) {
   const preset = PRESETS[provider] || PRESETS.openai;
   const model = s.model || preset.model;
   const capabilities = resolveCapabilities(provider, model);
+  const images = (Array.isArray(context.images) ? context.images : []).map(normalizeImage);
+  if (images.length && !capabilities.supportsVision) {
+    const error = new Error(`当前模型 ${model} 不支持图片输入，请为 UI 设计阶段选择支持视觉的模型`);
+    error.code = 'LLM_VISION_UNSUPPORTED';
+    throw error;
+  }
   const started = Date.now();
-  emitEvent({ type: 'llm_request_start', operation, provider, model });
+  const notify = context.silent === true ? () => {} : emitEvent;
+  notify({ type: 'llm_request_start', operation, provider, model });
   if (!s.apiKey) {
     const error = new Error('未設定 API key — 請在菜單 Setting(Cmd+,)填入');
-    emitEvent({ type: 'llm_error', operation, durationMs: 0, message: error.message });
+    notify({ type: 'llm_error', operation, durationMs: 0, message: error.message });
     throw error;
   }
 
@@ -122,57 +157,75 @@ async function callLLM({ system, user }, settings, context = {}) {
       },
       body: JSON.stringify({
         model,
-        max_tokens: Math.max(1000, Number(context.maxTokens) || capabilities.recommendedOutput),
+        max_tokens: Math.max(1000, Number(context.maxTokens) || Number(s.maxTokens) || capabilities.recommendedOutput),
         system,
-        messages: [{ role: 'user', content: user }],
+        messages: [{ role: 'user', content: anthropicUserContent(user, images) }],
       }),
     });
-      if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
+      if (!r.ok) {
+        const body = await r.text();
+        const error = new Error(`LLM 錯誤 ${r.status}: ${body.slice(0, 200)}`);
+        error.code = `LLM_HTTP_${r.status}`;
+        error.status = r.status;
+        throw error;
+      }
       const data = await r.json();
       if (data.usage) addUsage(data.usage.input_tokens, data.usage.output_tokens);
       const output = assertCompleteOutput(data.content.map((c) => c.text || '').join(''), data.stop_reason || '');
-      const outputPath = saveArtifact(context, 'llm-outputs', operation, 'txt', output);
-      emitEvent({ type: 'llm_response', operation, status: r.status, durationMs: Date.now() - started, chars: output.length });
+      const outputPath = context.silent ? null : saveArtifact(context, 'llm-outputs', operation, 'txt', output);
+      notify({ type: 'llm_response', operation, status: r.status, durationMs: Date.now() - started, chars: output.length });
       insights.recordLLM(context.dir, { operation, provider, model, durationMs: Date.now() - started, promptTokens: data.usage && data.usage.input_tokens || 0, completionTokens: data.usage && data.usage.output_tokens || 0, ok: true });
-      emitEvent({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000, path: outputPath });
+      notify({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000, path: outputPath });
       return output;
     }
 
-    // openai 兼容(openai / deepseek / glm / kimi / 自訂 baseUrl)
+    // openai 兼容(openai / deepseek / glm / kimi / mimo / 自訂 baseUrl)
     const base = s.baseUrl || preset.baseUrl;
     const wantsJSON = context.responseFormat === 'json' || /规格|JSON|UI 规划/.test(operation);
     const needsCompleteOutput = wantsJSON || context.codeGeneration === true || /^UI /.test(operation);
+    const requestedTokenBudget = Math.max(1000, Number(context.maxTokens) || Number(s.maxTokens) || (needsCompleteOutput ? Math.min(capabilities.maxOutput, 16384) : Math.min(8192, capabilities.recommendedOutput)));
+    const tokenBudget = Math.min(capabilities.maxOutput, requestedTokenBudget);
     const requestBody = {
       model,
-      temperature: 0.3,
-      max_tokens: Math.max(1000, Number(context.maxTokens) || (needsCompleteOutput ? Math.min(capabilities.maxOutput, 16384) : Math.min(8192, capabilities.recommendedOutput))),
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: Math.max(0, Math.min(provider === 'mimo' ? 1.5 : 2, Number.isFinite(Number(s.temperature)) ? Number(s.temperature) : 0.3)),
+      messages: [{ role: 'system', content: system }, { role: 'user', content: openAIUserContent(user, images) }],
     };
+    // MiMo 的 OpenAI Chat API 使用 max_completion_tokens；其他兼容供应商沿用 max_tokens。
+    if (provider === 'mimo') requestBody.max_completion_tokens = tokenBudget;
+    else requestBody.max_tokens = tokenBudget;
     if (wantsJSON) requestBody.response_format = { type: 'json_object' };
-    // DeepSeek V4 默认开启 thinking，推理 token 会挤占 JSON 输出预算。
+    // 部分推理模型默认开启 thinking，推理 token 会挤占 JSON 输出预算。
     // 结构化生成更需要完整、可解析的响应，因此显式关闭思考模式。
     if (capabilities.supportsThinkingToggle && needsCompleteOutput) requestBody.thinking = { type: 'disabled' };
     const r = await fetch(base + '/chat/completions', {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { authorization: `Bearer ${s.apiKey}`, 'content-type': 'application/json' },
+      headers: provider === 'mimo'
+        ? { 'api-key': s.apiKey, 'content-type': 'application/json' }
+        : { authorization: `Bearer ${s.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(requestBody),
     });
-    if (!r.ok) { const e = await r.text(); throw new Error(`LLM 錯誤 ${r.status}: ${e.slice(0, 200)}`); }
+    if (!r.ok) {
+      const body = await r.text();
+      const error = new Error(`LLM 錯誤 ${r.status}: ${body.slice(0, 200)}`);
+      error.code = `LLM_HTTP_${r.status}`;
+      error.status = r.status;
+      throw error;
+    }
     const data = await r.json();
     if (data.usage) addUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
     const choice = data.choices && data.choices[0];
     if (!choice || !choice.message) throw new Error('模型响应缺少 choices[0].message');
     const reasoningChars = String(choice.message.reasoning_content || '').length;
     const output = assertCompleteOutput(choice.message.content || '', choice.finish_reason || '', reasoningChars);
-    const outputPath = saveArtifact(context, 'llm-outputs', operation, 'txt', output);
-    emitEvent({
+    const outputPath = context.silent ? null : saveArtifact(context, 'llm-outputs', operation, 'txt', output);
+    notify({
       type: 'llm_response', operation, status: r.status, durationMs: Date.now() - started,
       chars: output.length, finishReason: choice.finish_reason || '',
       promptTokens: data.usage && data.usage.prompt_tokens,
       completionTokens: data.usage && data.usage.completion_tokens,
     });
-    emitEvent({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000, path: outputPath });
+    notify({ type: 'llm_output', operation, text: output.slice(0, 4000), truncated: output.length > 4000, path: outputPath });
     insights.recordLLM(context.dir, { operation, provider, model, durationMs: Date.now() - started, promptTokens: data.usage && data.usage.prompt_tokens || 0, completionTokens: data.usage && data.usage.completion_tokens || 0, ok: true });
     return output;
   } catch (e) {
@@ -182,7 +235,7 @@ async function callLLM({ system, user }, settings, context = {}) {
       timeout.code = 'LLM_TIMEOUT';
       e = timeout;
     }
-    emitEvent({ type: 'llm_error', operation, durationMs: Date.now() - started, message: e.message || String(e) });
+    notify({ type: 'llm_error', operation, durationMs: Date.now() - started, message: e.message || String(e) });
     insights.recordLLM(context.dir, { operation, provider, model, durationMs: Date.now() - started, promptTokens: 0, completionTokens: 0, ok: false, error: e.message || String(e) });
     throw e;
   } finally {
@@ -200,13 +253,19 @@ async function callLLMWithRecovery(prompt, settings, context = {}) {
       return await callLLM(current, settings, { ...context, operation: attempt === 1 ? context.operation : `${context.operation || 'LLM'} · 恢复 ${attempt}/${maxAttempts}` });
     } catch (error) {
       lastError = error;
-      if (!['LLM_OUTPUT_TRUNCATED', 'LLM_TIMEOUT', 'LLM_EMPTY_OUTPUT'].includes(error.code) || attempt >= maxAttempts) throw error;
+      const status = Number(error.status || String(error.code || '').match(/^LLM_HTTP_(\d+)$/)?.[1]);
+      const transientNetwork = error.name === 'TypeError' && /fetch failed|network|socket|connect/i.test(error.message || '');
+      const recoverable = ['LLM_OUTPUT_TRUNCATED', 'LLM_TIMEOUT', 'LLM_EMPTY_OUTPUT'].includes(error.code)
+        || transientNetwork || status === 408 || status === 409 || status === 429 || status >= 500;
+      if (!recoverable || attempt >= maxAttempts || context.signal?.aborted) throw error;
       const maxChars = error.code === 'LLM_TIMEOUT' ? 18000 : 30000;
       current = {
         system: `${prompt.system}\n\n${recoveryDirective(error.code, context.responseFormat)}`,
         user: compactText(prompt.user, maxChars),
       };
-      emitEvent({ type: 'llm_recovery', operation: context.operation || 'LLM', code: error.code, attempt: attempt + 1, maxAttempts, inputChars: current.user.length });
+      const delayMs = Math.max(0, Number(context.retryDelayMs ?? 400)) * (2 ** (attempt - 1));
+      emitEvent({ type: 'llm_recovery', operation: context.operation || 'LLM', code: error.code || 'LLM_NETWORK_ERROR', attempt: attempt + 1, maxAttempts, inputChars: current.user.length, delayMs });
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
   throw lastError;
@@ -384,4 +443,4 @@ async function reviewCode({ files, spec }, settings, context) {
   return Array.isArray(r.findings) ? r.findings : [];
 }
 
-module.exports = { callLLM, callLLMWithRecovery, extractJSON, generateSpec, clarifyRequirement, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, emitEvent, saveArtifact, savePrompt, getUsage, resetUsage, tweakNoteText, assertCompleteOutput, stageModelKey, settingsForOperation };
+module.exports = { callLLM, callLLMWithRecovery, extractJSON, generateSpec, clarifyRequirement, generateUI, generateTests, reviewCode, PRESETS, setProgressHandler, emitProgress, emitEvent, saveArtifact, savePrompt, getUsage, resetUsage, tweakNoteText, assertCompleteOutput, stageModelKey, settingsForOperation, normalizeImage, openAIUserContent, anthropicUserContent };

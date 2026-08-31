@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const project = require('./modules/workspace/project');
 const projectProfile = require('./modules/workspace/project-profile');
 const { callLLM, generateSpec, clarifyRequirement, setProgressHandler, getUsage, resetUsage } = require('./modules/ai/llm');
+const { resolveCapabilities } = require('./modules/ai/model-capabilities');
 const engine = require('./modules/codegen/engine');
 const agentSecurity = require('./modules/codegen/agent-security');
 const { assessComplexity } = require('./modules/planning/complexity');
@@ -35,12 +36,13 @@ const workspaceBackup = require('./modules/workspace/workspace-backup');
 const templateLibrary = require('./modules/workspace/template-library');
 const auditBundle = require('./modules/delivery/audit-bundle');
 const extensions = require('./modules/extensions/extensions');
+const extensionMarketplace = require('./modules/extensions/marketplace');
 const health = require('./infrastructure/health');
 const retention = require('./modules/workspace/retention');
 const { resolvePiRuntime } = require('./modules/ai/pi-runtime');
 const { canEncrypt } = require('./infrastructure/settings');
 const { validatePayload } = require('./infrastructure/ipc-security');
-const { readSettings, writeSettings } = require('./infrastructure/settings');
+const { readSettings, readProviderApiKey, writeSettings, markModelValidated } = require('./infrastructure/settings');
 const workflowStore = require('./packages/application/workflow-store');
 const { JobManager } = require('./packages/application/job-manager');
 const agentSdkPackage = require('./packages/agent-sdk/package.json');
@@ -73,7 +75,8 @@ async function jobContext(jobId, dir, stageId) {
 function createWindow(){
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 980, minHeight: 640,
-    backgroundColor: '#F7F8FA',
+    backgroundColor: '#1A1A1A',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 13, y: 8 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -95,10 +98,12 @@ function createWindow(){
 }
 
 app.whenReady().then(() => {
+  try { nativeTheme.themeSource = readSettings().theme === 'light' ? 'light' : 'dark'; } catch { nativeTheme.themeSource = 'dark'; }
   diagnostics.init(app.getPath('userData'));
   jobs.configure(path.join(app.getPath('userData'), 'job-queue.json'), 2);
   stackRegistry.configure(path.join(app.getPath('userData'), 'stack-adapters.json'));
   extensions.configure(path.join(app.getPath('userData'), 'extensions.json'));
+  extensionMarketplace.configure(app.getPath('userData'));
   diagnostics.record('app.ready');
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
@@ -123,37 +128,84 @@ jobs.on('changed', (job) => { if (win && !win.isDestroyed()) win.webContents.sen
 // 原生菜单承载低频全局工具，主窗口顶部只保留工作区与预览。
 function buildMenu() {
   const isMac = process.platform === 'darwin';
+  const command = (id) => { if (win && !win.isDestroyed()) win.webContents.send('menu:command', id); };
   const template = [
     ...(isMac
       ? [{
           label: app.name,
           submenu: [
-            { label: 'Setting…', accelerator: 'CmdOrCtrl+,', click: () => openSettingsModal() },
+            { role: 'about', label: '关于 TaskFlow' },
+            { type: 'separator' },
+            { label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => openSettingsModal() },
+            { type: 'separator' },
+            { role: 'services', label: '服务' },
+            { type: 'separator' },
+            { role: 'hide', label: '隐藏 TaskFlow' },
+            { role: 'hideOthers', label: '隐藏其他' },
+            { role: 'unhide', label: '全部显示' },
             { type: 'separator' },
             { role: 'quit', label: '退出 TaskFlow' },
           ],
         }]
-      : [{
-          label: 'File',
-          submenu: [
-            { label: 'Setting…', accelerator: 'CmdOrCtrl+,', click: () => openSettingsModal() },
-            { type: 'separator' },
-            { role: 'quit', label: '退出' },
-          ],
-        }]),
+      : []),
     {
-      label: '工具',
+      label: '文件',
       submenu: [
-        { label: 'Prompt 资产…', accelerator: 'CmdOrCtrl+Shift+P', click: () => openTool('prompts') },
-        { label: '工作区控制台…', accelerator: 'CmdOrCtrl+K', click: () => openTool('insights') },
+        { label: '打开工作区…', accelerator: 'CmdOrCtrl+O', click: () => command('open-workspace') },
+        { label: '打开最近项目', click: () => command('home') },
         { type: 'separator' },
-        { label: '工作区模板…', click: () => openTool('templates') },
-        { label: '技术栈适配器…', click: () => openTool('adapters') },
+        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => command('save') },
+        { label: '全部保存', accelerator: 'CmdOrCtrl+Alt+S', click: () => command('save-all') },
+        { type: 'separator' },
+        { label: '关闭编辑器', accelerator: 'CmdOrCtrl+W', click: () => command('close-editor') },
+        { role: 'close', label: '关闭窗口' },
+        ...(!isMac ? [{ type: 'separator' }, { label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => openSettingsModal() }, { role: 'quit', label: '退出 TaskFlow' }] : []),
       ],
     },
-    { role: 'editMenu' },
-    { role: 'viewMenu' },
-    { role: 'windowMenu' },
+    { label: '编辑', submenu: [
+      { role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' },
+      { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { type: 'separator' },
+      { role: 'find', label: '查找' }, { role: 'selectAll', label: '全选' },
+    ] },
+    { label: '选择', submenu: [
+      { label: '全选', accelerator: 'CmdOrCtrl+A', role: 'selectAll' },
+      { label: '向上复制一行', accelerator: 'Shift+Alt+Up', enabled: false },
+      { label: '向下复制一行', accelerator: 'Shift+Alt+Down', enabled: false },
+    ] },
+    { label: '查看', submenu: [
+      { label: '命令面板…', accelerator: 'CmdOrCtrl+Shift+P', click: () => openTool('prompts') },
+      { type: 'separator' },
+      { label: '资源管理器', accelerator: 'CmdOrCtrl+Shift+E', click: () => command('explorer') },
+      { label: '源代码管理', accelerator: 'Ctrl+Shift+G', click: () => command('source-control') },
+      { label: '扩展', accelerator: 'CmdOrCtrl+Shift+X', click: () => command('extensions') },
+      { label: 'Agent 对话', accelerator: 'CmdOrCtrl+J', click: () => command('toggle-chat') },
+      { type: 'separator' },
+      { role: 'reload', label: '重新加载窗口' },
+      { role: 'toggleDevTools', label: '开发者工具' },
+      { type: 'separator' },
+      { role: 'resetZoom', label: '重置缩放' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'togglefullscreen', label: '切换全屏' },
+    ] },
+    { label: '转到', submenu: [
+      { label: '主页', accelerator: 'CmdOrCtrl+1', click: () => command('home') },
+      { label: '资源管理器', accelerator: 'CmdOrCtrl+2', click: () => command('explorer') },
+      { label: '设置', accelerator: 'CmdOrCtrl+3', click: () => command('settings') },
+    ] },
+    { label: '运行', submenu: [
+      { label: '运行当前阶段', accelerator: 'F5', enabled: false },
+      { label: '重新运行当前阶段', accelerator: 'CmdOrCtrl+F5', enabled: false },
+    ] },
+    { label: '终端', submenu: [
+      { label: '新建终端', accelerator: 'Ctrl+`', enabled: false },
+      { label: 'TaskFlow 当前版本尚未接入集成终端', enabled: false },
+    ] },
+    { role: 'windowMenu', label: '窗口' },
+    { label: '帮助', submenu: [
+      { label: 'Prompt 资产…', click: () => openTool('prompts') },
+      { label: '工作区模板…', click: () => openTool('templates') },
+      { label: '技术栈适配器…', click: () => openTool('adapters') },
+      { type: 'separator' },
+      { label: '报告问题', click: () => shell.openExternal('https://github.com/taskflow/taskflow/issues') },
+    ] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -321,6 +373,29 @@ ipcMain.handle('project:tree', (_e, dir) => project.tree(dir));
 ipcMain.handle('project:index-info', (_e, dir) => project.treeInfo(dir));
 ipcMain.handle('project:profile', (_e, dir) => projectProfile.detectProject(dir));
 ipcMain.handle('project:read', (_e, { dir, rel }) => project.readFile(dir, rel));
+ipcMain.handle('project:write', (_e, { dir, rel, content }) => project.writeFile(dir, rel, content));
+ipcMain.handle('editor:inline-complete', async (_e, { dir, rel, before, after, language }) => {
+  const settings = readSettings();
+  if (!settings.modelReady) return { text: '' };
+  const output = await callLLM({
+    system: '你是 IDE 行内代码补全引擎。只输出要插入光标位置的代码，不要解释、不要 Markdown 围栏、不要重复光标前已有内容。补全应简短、语法正确并遵循现有代码风格。',
+    user: `工作区文件：${rel}\n语言：${language}\n\n光标前：\n${before}\n<CURSOR>\n光标后：\n${after}`,
+  }, settings, { operation: '编辑器 AI 补全', maxTokens: 256, timeoutMs: 12000, silent: true });
+  return { text: String(output || '').replace(/^```[\w-]*\n?|\n?```$/g, '').slice(0, 2000) };
+});
+ipcMain.handle('agent:chat', async (_e, { dir, mode, message, context, history }) => {
+  const settings = readSettings();
+  if (!settings.modelReady) throw new Error('必须先在模型配置中完成并通过连接测试');
+  const plan = mode === 'plan';
+  const historyText = (Array.isArray(history) ? history : []).slice(-12).map((item) => `${item.role === 'assistant' ? '助手' : '用户'}：${String(item.content || '').slice(0, 4000)}`).join('\n\n');
+  const output = await callLLM({
+    system: plan
+      ? '你是 IDE 中的规划 Agent。只分析工作区上下文并给出具体、可验证、按依赖排序的实施计划。不要声称已经修改文件，不要执行工具。明确风险、受影响文件和验证方式。'
+      : '你是 IDE 中的代码问答助手。基于提供的工作区上下文准确回答。只读，不执行工具、不修改文件；信息不足时明确说明。',
+    user: `${context ? `当前上下文：\n${String(context).slice(0, 24000)}\n\n` : ''}${historyText ? `本会话历史：\n${historyText}\n\n` : ''}用户请求：\n${message}`,
+  }, settings, { dir, operation: plan ? 'Agent Plan' : 'Agent Ask', maxTokens: 4096, timeoutMs: 90000 });
+  return { text: String(output), model: settings.model || '' };
+});
 ipcMain.handle('state:save', (_e, { dir, state }) => project.saveState(dir, state));
 ipcMain.handle('state:read', (_e, dir) => project.readState(dir));
 ipcMain.handle('workflow:get', (_e, { dir, recover }) => {
@@ -818,13 +893,24 @@ ipcMain.handle('fix:with-findings', async (_e, { dir, findings }) => {
 
 // 設定(API key 等)
 ipcMain.handle('settings:get', () => readSettings());
+ipcMain.handle('settings:get-provider-key', (_e, provider) => ({ apiKey: readProviderApiKey(provider) }));
 ipcMain.handle('settings:set', (_e, s) => {
-  try { return writeSettings(s); } catch (error) { return { error: error.message, code: error.code || 'SETTINGS_WRITE_FAILED' }; }
+  try {
+    const result = writeSettings(s);
+    if (s.theme === 'dark' || s.theme === 'light') {
+      nativeTheme.themeSource = s.theme;
+      if (win && !win.isDestroyed()) win.setBackgroundColor(s.theme === 'light' ? '#f3f3f3' : '#1a1a1a');
+    }
+    return result;
+  } catch (error) { return { error: error.message, code: error.code || 'SETTINGS_WRITE_FAILED' }; }
 });
 ipcMain.handle('settings:test', async (_e, settings) => {
   const startedAt = Date.now();
   try {
-    const output = await callLLM({ system: '只回答 OK。', user: '连接测试' }, settings, { operation: '连接测试', maxTokens: 16, timeoutMs: 20000 });
+    const supportsVision = resolveCapabilities(settings.provider, settings.model).supportsVision;
+    const images = supportsVision ? ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='] : undefined;
+    const output = await callLLM({ system: '只回答 OK。', user: supportsVision ? '视觉连接测试：确认你能接收这张图片。' : '连接测试' }, settings, { operation: '连接测试', maxTokens: 16, timeoutMs: 20000, images });
+    markModelValidated(settings);
     return { ok: true, durationMs: Date.now() - startedAt, model: settings.model, output: String(output).slice(0, 80) };
   } catch (error) { return { ok: false, durationMs: Date.now() - startedAt, model: settings.model, error: error.message }; }
 });
@@ -854,8 +940,10 @@ ipcMain.handle('insights:rollback', (_e, { dir, id }) => {
 });
 ipcMain.handle('insights:trends', (_e, dir) => insights.trends(dir));
 ipcMain.handle('git:summary', (_e, dir) => gitCenter.summary(dir));
+ipcMain.handle('git:init', (_e, { dir, branch }) => gitCenter.initialize(dir, branch));
 ipcMain.handle('git:diff', (_e, { dir, rel, staged }) => gitCenter.diff(dir, rel, staged));
 ipcMain.handle('git:checkpoint', (_e, dir) => gitCenter.checkpoint(dir));
+ipcMain.handle('git:mutate', (_e, payload) => gitCenter.mutate(payload.dir, payload.action, payload.rel, payload.message));
 ipcMain.handle('delivery:get', (_e, dir) => ({ policy: delivery.getPolicy(dir), evaluation: delivery.evaluate(dir) }));
 ipcMain.handle('delivery:set-policy', (_e, { dir, id }) => ({ policy: delivery.savePolicy(dir, id), evaluation: delivery.evaluate(dir) }));
 ipcMain.handle('delivery:ci-preview', (_e, dir) => delivery.previewCI(dir));
@@ -884,12 +972,33 @@ ipcMain.handle('audit:create', (_e, { dir, token }) => auditBundle.create(dir, t
 ipcMain.handle('extension:list', () => extensions.list());
 ipcMain.handle('extension:register', (_e, manifest) => extensions.register(manifest));
 ipcMain.handle('extension:remove', (_e, id) => extensions.remove(id));
+ipcMain.handle('extension:marketplace-list', () => extensionMarketplace.list());
+ipcMain.handle('extension:marketplace-search', (_e, options) => extensionMarketplace.search(options));
+ipcMain.handle('extension:marketplace-detail', (_e, options) => extensionMarketplace.detail(options.namespace, options.name, options.version));
+ipcMain.handle('extension:marketplace-install', (_e, options) => extensionMarketplace.install(options.namespace, options.name, options.version));
+ipcMain.handle('extension:marketplace-remove', (_e, options) => extensionMarketplace.remove(options.namespace, options.name));
+ipcMain.handle('extension:marketplace-enable', (_e, options) => extensionMarketplace.setEnabled(options.namespace, options.name, options.enabled));
+ipcMain.handle('extension:runtime-catalog', () => extensionMarketplace.runtimeCatalog());
+ipcMain.handle('extension:install-local', async () => {
+  const selected = await dialog.showOpenDialog(win, {
+    title: '安装 TaskFlow 扩展清单',
+    buttonLabel: '安装扩展',
+    properties: ['openFile'],
+    filters: [{ name: 'TaskFlow Extension Manifest', extensions: ['json', 'taskflow-extension'] }],
+  });
+  if (selected.canceled || !selected.filePaths[0]) return { canceled: true };
+  const file = selected.filePaths[0];
+  const stat = fs.statSync(file);
+  if (stat.size > 64 * 1024) throw new Error('扩展清单不能超过 64KB');
+  const manifest = extensions.register(JSON.parse(fs.readFileSync(file, 'utf8')));
+  return { canceled: false, manifest };
+});
 ipcMain.handle('health:get', async (_e, dir) => {
   const pi = resolvePiRuntime({ resourcesPath: process.resourcesPath });
   const op = await openpencil.status({ resourcesPath: process.resourcesPath });
   let browserPath = ''; try { browserPath = require('playwright').chromium.executablePath(); } catch {}
   const settings = readSettings();
-  return health.inspect({ dir, userData: app.getPath('userData'), agentHarnessAvailable: true, agentHarnessDetail: `${agentSdkPackage.name} ${agentSdkPackage.version}`, piAvailable: pi.source === 'path' || fs.existsSync(pi.bin), piDetail: pi.source, openPencilAvailable: op.available, openPencilDetail: op.available ? `CLI ${op.version}` : op.error, browserAvailable: !!browserPath && fs.existsSync(browserPath), browserDetail: browserPath ? path.basename(browserPath) : '未安装', encryptionAvailable: canEncrypt(), modelConfigured: !!settings.model && !!settings.apiKey, modelDetail: settings.model || '未配置', jobs: jobs.list(), runtime: { app: app.getVersion(), electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome, platform: `${process.platform} ${process.arch}` } });
+  return health.inspect({ dir, userData: app.getPath('userData'), agentHarnessAvailable: true, agentHarnessDetail: `${agentSdkPackage.name} ${agentSdkPackage.version}`, piAvailable: pi.source === 'path' || fs.existsSync(pi.bin), piDetail: pi.source, openPencilAvailable: op.available, openPencilDetail: op.available ? `CLI ${op.version}` : op.error, browserAvailable: !!browserPath && fs.existsSync(browserPath), browserDetail: browserPath ? path.basename(browserPath) : '未安装', encryptionAvailable: canEncrypt(), modelConfigured: settings.modelReady === true, modelDetail: settings.modelReady ? `${settings.model}（已验证）` : `${settings.model || '未配置'}（未通过测试）`, jobs: jobs.list(), runtime: { app: app.getVersion(), electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome, platform: `${process.platform} ${process.arch}` } });
 });
 ipcMain.handle('retention:preview', (_e, { dir, policy }) => retention.preview(dir, policy));
 ipcMain.handle('retention:apply', (_e, { dir, policy, token }) => retention.apply(dir, policy, token));

@@ -524,7 +524,7 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
         clarificationRun: st?.clarificationRun || null,
         specQuality: (specQuality as SpecQuality | null) || st?.specQuality || null,
         projectProfile: projectProfile as ProjectProfile,
-        chatLog: (st?.chat || []).map((c) => ({ who: (c.who === 'me' ? 'me' : 'ai') as 'ai' | 'me', text: c.text })),
+        chatLog: (st?.chat || []).filter((c) => !String(c.text || '').includes('编辑器 AI 补全')).map((c) => ({ who: (c.who === 'me' ? 'me' : 'ai') as 'ai' | 'me', text: c.text })),
         contractIssues: st?.contractIssues || [],
         codeBatchErrors: st?.codeBatchErrors || [],
         codeValidation: st?.codeValidation || null,
@@ -679,6 +679,12 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
     (async () => {
       let jobId: string | undefined;
       try {
+        const modelSettings = await tfCall(() => tf.getSettings());
+        if (modelSettings.modelReady !== true) {
+          get().showToast('运行 AI 阶段前，必须先配置模型并成功完成连接测试');
+          window.dispatchEvent(new CustomEvent('taskflow:model-setup-required'));
+          return;
+        }
         // 需求輸入是本地編輯階段；首次分析時先把它正式確認，再啟動規格生成。
         if (id === 2 && get().stages.find((s) => s.id === 1)?.status === 'review') {
           await tfCall(() => tf.writeDocs(dir, DOC_NAMES[1], buildStageDoc(1, get())));
@@ -776,9 +782,9 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
           }
           if (!isCurrent()) return;
           set({ testReal: { ...tr, rounds } as TestResult, contractTest: contract as ContractTestResult, browserTest: browser as BrowserTestResult });
-          const unitOk = tr.ok === true;
+          const unitOk = tr.ok === true && tr.fail === 0;
           const contractOk = contract.fail === 0 && Array.isArray(contract.results) && contract.results.length > 0;
-          const browserOk = browser.ok === true && browser.total > 0;
+          const browserOk = browser.ok === true && browser.fail === 0 && browser.total > 0;
           if (!unitOk || !contractOk || !browserOk) {
             const details = [...(tr.issues || []), ...(contractOk ? [] : [`HTTP 契約 ${contract.fail} fail${contract.results?.length ? '' : '（未执行任何契约）'}`]), ...(browserOk ? [] : browser.quality.issues)];
             const reason = `AI Test 门禁未通过：${details.join('；') || `${tr.fail + contract.fail} 项失败`}`;
@@ -787,9 +793,12 @@ export const usePipeline = create<PipelineStore>((set, get) => ({
             get().persist();
             return;
           }
-          await get().dispatchWorkflow({ type: 'STAGE_READY', stageId: 5, checksPassed: true });
-          get().chatAI(`測試完成并通过门禁:單元 ${tr.pass}/${tr.fail}；HTTP ${contract.pass}/${contract.fail}；浏览器 ${browser.pass}/${browser.fail}${repairRounds > 0 ? `(自動修復 ${repairRounds} 輪)` : ''}。`);
+          await tfCall(() => tf.writeDocs(dir, DOC_NAMES[5], buildStageDoc(5, get())));
+          get().refreshUsage();
+          await get().dispatchWorkflow({ type: 'COMPLETE_TEST_STAGE', stageId: 5, checksPassed: true });
+          get().chatAI(`測試完成并通过门禁:單元 ${tr.pass}/${tr.fail}；HTTP ${contract.pass}/${contract.fail}；浏览器 ${browser.pass}/${browser.fail}${repairRounds > 0 ? `(自動修復 ${repairRounds} 輪)` : ''}。已自动进入 AI Review。`);
           get().persist();
+          get().runStage(6);
         } else if (id === 6) {
           const r = await tfCall(() => tf.reviewCode(dir, jobId));
           if (!isCurrent()) return;

@@ -183,6 +183,23 @@ function readFile(dir, rel) {
   return fs.readFileSync(resolveIn(dir, rel), 'utf8');
 }
 
+function writeFile(dir, rel, content) {
+  if (typeof content !== 'string' || content.length > 5 * 1024 * 1024 || content.includes('\0')) throw Object.assign(new Error('文件内容无效或超过 5 MB'), { code: 'PROJECT_WRITE_INVALID' });
+  const normalized = String(rel || '').replace(/\\/g, '/');
+  if (!normalized || /^(?:\.taskflow|\.git|node_modules)(?:\/|$)/i.test(normalized) || /(^|\/)\.env(?:\.|$)/i.test(normalized) && !/\.env\.example$/i.test(normalized) || /\.(?:pem|key|p12|pfx)$/i.test(normalized)) {
+    throw Object.assign(new Error('该文件受保护，不能在编辑器中写入'), { code: 'PROJECT_WRITE_PROTECTED' });
+  }
+  const target = resolveIn(dir, normalized);
+  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw Object.assign(new Error('只能保存工作区中已有的文件'), { code: 'PROJECT_WRITE_NOT_FOUND' });
+  const temp = `${target}.taskflow-save-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(temp, content, 'utf8');
+    fs.renameSync(temp, target);
+  } finally { try { if (fs.existsSync(temp)) fs.unlinkSync(temp); } catch {} }
+  invalidateTree(dir);
+  return { path: normalized, bytes: Buffer.byteLength(content, 'utf8') };
+}
+
 function listPrompts(dir) {
   const root = path.join(dir, STATE_DIR, 'prompts');
   try {
@@ -199,4 +216,4 @@ function readPrompt(dir, id) {
   return JSON.parse(fs.readFileSync(resolveIn(path.join(dir, STATE_DIR, 'prompts'), id), 'utf8'));
 }
 
-module.exports = { openProject, listProjects, updateRecent, readSpec, writeSpec, readRequirement, writeRequirement, appendHistory, writeDocs, tree, treeInfo, invalidateTree, readFile, saveState, readState, writeUI, saveTweaks, readTweaks, saveChangeRequests, readChangeRequests, saveJson, readJson, writeFiles, writeTests, resolveIn, listPrompts, readPrompt };
+module.exports = { openProject, listProjects, updateRecent, readSpec, writeSpec, readRequirement, writeRequirement, appendHistory, writeDocs, tree, treeInfo, invalidateTree, readFile, writeFile, saveState, readState, writeUI, saveTweaks, readTweaks, saveChangeRequests, readChangeRequests, saveJson, readJson, writeFiles, writeTests, resolveIn, listPrompts, readPrompt };

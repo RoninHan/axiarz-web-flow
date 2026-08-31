@@ -1,31 +1,57 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import { usePipeline } from '../store';
+import StageActions from './StageActions';
 
 export default function PipelineBar() {
   const { stages, activeStage, selectStage } = usePipeline();
+  const [open, setOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const active = stages.find((stage) => stage.id === activeStage) || stages[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!pickerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+
+  const choose = (id: number) => {
+    selectStage(id);
+    setOpen(false);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const availableStages = stages.filter((stage) => stage.status !== 'idle');
+    const index = Math.max(0, availableStages.findIndex((stage) => stage.id === activeStage));
+    if (event.key === 'Escape') { setOpen(false); return; }
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen((value) => !value); return; }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const offset = event.key === 'ArrowDown' ? 1 : -1;
+      choose(availableStages[(index + offset + availableStages.length) % availableStages.length].id);
+    }
+  };
+
   return (
     <nav id="pipeline" className="pipeline" aria-label="开发流程阶段">
-      {stages.map((s, i) => {
-        return (
-          <div key={s.id} className="stage-wrap">
-            <button
-              type="button"
-              className={`stage ${s.id === activeStage ? 'active' : ''}`}
-              data-status={s.status}
-              onClick={() => selectStage(s.id)}
-              aria-current={s.id === activeStage ? 'step' : undefined}
-              aria-label={`${s.name}，状态 ${statusLabel(s.status)}`}
-            >
-              <div className="num">
-                {s.status === 'running' ? '⟳' : s.status === 'done' ? '✓' : s.status === 'failed' ? '×' : s.status === 'stale' || s.status === 'interrupted' ? '!' : s.id}
-              </div>
-              <div className="name">{s.name}</div>
-            </button>
-            {i < 5 && <span className="conn" aria-hidden="true">▸</span>}
-          </div>
-        );
-      })}
+      <div className="stage-picker" ref={pickerRef}>
+        <span>阶段</span>
+        <button className="stage-picker-trigger" type="button" aria-label="选择开发流程阶段" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)} onKeyDown={onKeyDown}>
+          <span>{active?.name}</span><ChevronDown aria-hidden="true" />
+        </button>
+        {open && <div className="stage-picker-menu" role="listbox" aria-label="开发流程阶段">
+          {stages.map((stage) => {
+            const unavailable = stage.status === 'idle';
+            return <button type="button" role="option" aria-selected={stage.id === activeStage} aria-disabled={unavailable} disabled={unavailable} className={stage.id === activeStage ? 'active' : ''} key={stage.id} onClick={() => choose(stage.id)}>
+              <Check aria-hidden="true" /><span>{stage.name}</span>{unavailable && <small>尚未到达</small>}
+            </button>;
+          })}
+        </div>}
+      </div>
+      <StageActions />
     </nav>
   );
 }
-
-function statusLabel(status: string) { return ({ idle: '未开始', running: '处理中', review: '待确认', done: '已完成', failed: '失败', stale: '需更新', interrupted: '已中断' } as Record<string, string>)[status] || status; }

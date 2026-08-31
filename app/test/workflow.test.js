@@ -48,6 +48,26 @@ test('AI Coding 未聲明品質門禁通過時不能進入 review', () => {
   assert.equal(result.state.stages[4], 'review');
 });
 
+test('AI Test 全部通过后原子完成并允许自动启动 AI Review', () => {
+  let state = createWorkflow('demo', 'now');
+  state.stages = { 1: 'done', 2: 'done', 3: 'done', 4: 'done', 5: 'running', 6: 'idle' };
+  state.currentJob = { id: 'test-job', stageId: 5, attempt: 1, status: 'running' };
+
+  assert.throws(
+    () => applyCommand(state, { type: 'COMPLETE_TEST_STAGE', stageId: 5, checksPassed: false }, meta(1)),
+    (error) => error instanceof WorkflowError && error.code === 'TEST_GATE_NOT_PASSED',
+  );
+
+  const completed = applyCommand(state, { type: 'COMPLETE_TEST_STAGE', stageId: 5, checksPassed: true }, meta(2));
+  assert.equal(completed.state.stages[5], 'done');
+  assert.equal(completed.state.currentJob.status, 'passed');
+  assert.equal(completed.event.type, 'workflow.testStageAutoCompleted');
+
+  const review = applyCommand(completed.state, { type: 'BEGIN_STAGE', stageId: 6 }, meta(3));
+  assert.equal(review.state.stages[6], 'running');
+  assert.equal(review.state.activeStage, 6);
+});
+
 test('AI Review 门禁未通过时不能确认完成', () => {
   const state = createWorkflow('demo', 'now');
   state.stages = { 1: 'done', 2: 'done', 3: 'done', 4: 'done', 5: 'done', 6: 'review' };

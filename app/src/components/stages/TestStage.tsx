@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { FlaskConical } from 'lucide-react';
 import { usePipeline } from '../../store';
 import { getTaskflow, tfCall } from '../../bridge';
 
 export default function TestStage() {
-  const { testReal, contractTest, browserTest, currentProject, showToast } = usePipeline();
+  const { testReal, contractTest, browserTest, currentProject, showToast, runStage } = usePipeline();
   const [browserSession, setBrowserSession] = useState<string | null>(null);
   const [browserPaused, setBrowserPaused] = useState(false);
   const startVisibleBrowser = async () => {
@@ -27,8 +28,13 @@ export default function TestStage() {
   };
   if (!testReal) {
     return (
-      <div className="body">
-        <div className="empty">尚無測試結果 — 請先生成並執行測試</div>
+      <div className="body test-empty-layout">
+        <div className="test-empty-primary">
+          <FlaskConical className="test-cube" aria-hidden="true" />
+          <p>尚无测试结果 — 请先生成并执行测试</p>
+          <button className="btn primary" onClick={() => runStage(5)}>生成测试</button>
+        </div>
+        <div className="test-empty-log"><span>//&nbsp; 测试执行日志将显示在这里</span></div>
       </div>
     );
   }

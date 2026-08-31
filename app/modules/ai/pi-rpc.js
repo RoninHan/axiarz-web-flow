@@ -2,6 +2,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { PRESETS } = require('./llm');
+const { resolveCapabilities } = require('./model-capabilities');
 const { resolvePiRuntime } = require('./pi-runtime');
 
 // pi 可執行檔:打包版可指到內建 pi,否則用 PATH 上的 pi(需系統 Node >= 22.19)
@@ -17,6 +18,7 @@ function ensureAgentDir(userData, settings) {
   const provider = String(s.provider || 'openai').toLowerCase();
   const preset = PRESETS[provider] || PRESETS.openai;
   const model = s.model || preset.model;
+  const capabilities = resolveCapabilities(provider, model);
   let models = {};
   if (provider !== 'anthropic') {   // anthropic 用 pi 內建 + env key
     models = {
@@ -25,7 +27,7 @@ function ensureAgentDir(userData, settings) {
           baseUrl: s.baseUrl || preset.baseUrl,
           api: 'openai-completions',
           apiKey: '$TASKFLOW_LLM_KEY',
-          models: [{ id: model, name: model, contextWindow: 128000, maxTokens: 8192 }],
+          models: [{ id: model, name: model, contextWindow: capabilities.contextWindow, maxTokens: capabilities.maxOutput }],
         },
       },
     };

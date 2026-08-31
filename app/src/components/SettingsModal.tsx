@@ -7,6 +7,7 @@ const LLM_PRESETS: Record<string, { baseUrl: string; model: string }> = {
   deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   glm: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
   kimi: { baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  mimo: { baseUrl: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2.5' },
   anthropic: { baseUrl: '', model: 'claude-sonnet-4-20250514' },
 };
 
@@ -19,7 +20,7 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
   const [apiKey, setApiKey] = useState('');
   const [encryptionAvailable, setEncryptionAvailable] = useState(true);
   const [keyStorage, setKeyStorage] = useState<'system' | 'session'>('system');
-  const [stageModels, setStageModels] = useState<Record<string, string>>({ analysis: '', design: '', code: '', test: '', review: '' });
+  const [stageModels, setStageModels] = useState<Record<string, string>>({ analysis: '', design: '', designVision: '', code: '', test: '', review: '' });
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState('');
   const [error, setError] = useState('');
@@ -66,6 +67,14 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
     try { const result = await tfCall(() => tf.exportDiagnostics(currentProject)); if (!result.canceled) setError(`诊断包已导出：${result.path}`); }
     catch (e) { setError((e as Error).message); }
   };
+  const selectProvider = async (nextProvider: string) => {
+    const preset = LLM_PRESETS[nextProvider];
+    if (!preset) return;
+    setProvider(nextProvider); setModel(preset.model); setBaseUrl(preset.baseUrl); setApiKey(''); setTestResult('');
+    const tf = getTaskflow();
+    if (!tf) return;
+    try { const result = await tfCall(() => tf.getProviderApiKey(nextProvider)); setApiKey(result.apiKey || ''); } catch {}
+  };
 
   if (!open) return null;
   return (
@@ -81,7 +90,7 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
           </select>
         </div>
         <div className="set-row"><label>Provider</label>
-          <select value={provider} onChange={(e) => { const p = e.target.value; setProvider(p); setModel(LLM_PRESETS[p].model); setBaseUrl(LLM_PRESETS[p].baseUrl); }}>
+          <select value={provider} onChange={(e) => void selectProvider(e.target.value)}>
             {Object.keys(LLM_PRESETS).map((p) => (
               <option key={p} value={p}>{p}</option>
             ))}
@@ -91,7 +100,7 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
         <div className="set-row"><label>Base URL</label><input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} /></div>
         <div className="set-row"><label>API Key</label><input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} /></div>
         <div className="settings-section-title">阶段模型路由 <small>留空即使用默认模型</small></div>
-        {([['analysis', '需求 / 规格'], ['design', 'UI 设计'], ['code', 'AI Coding'], ['test', 'AI Test'], ['review', 'AI Review']] as const).map(([key, label]) => <div className="set-row compact" key={key}><label>{label}</label><input placeholder={model} value={stageModels[key]} onChange={(e) => setStageModels({ ...stageModels, [key]: e.target.value })} /></div>)}
+        {([['analysis', '需求 / 规格'], ['design', 'UI 设计生成'], ['designVision', 'UI 视觉评审'], ['code', 'AI Coding'], ['test', 'AI Test'], ['review', 'AI Review']] as const).map(([key, label]) => <div className="set-row compact" key={key}><label>{label}</label><input placeholder={model} value={stageModels[key]} onChange={(e) => setStageModels({ ...stageModels, [key]: e.target.value })} /></div>)}
         <div className="set-row"><label>密钥存储</label><select value={keyStorage} onChange={(e) => setKeyStorage(e.target.value as 'system' | 'session')}><option value="system" disabled={!encryptionAvailable}>系统安全存储</option><option value="session">仅当前会话</option></select></div>
         <div className={`security-note ${encryptionAvailable ? 'ok' : 'warn'}`}>{encryptionAvailable ? 'API Key 将由系统钥匙串加密，不会明文写入磁盘。' : '系统钥匙串不可用：API Key 仅保存在当前进程内，退出后清除。'}</div>
         {testResult && <div className={`security-note ${testResult.startsWith('连接成功') ? 'ok' : 'warn'}`}>{testResult}</div>}
